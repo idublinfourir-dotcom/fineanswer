@@ -14,13 +14,15 @@ const keys = () =>
     ? { api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET }
     : null;
 
-// Signs upload parameters the server chose. null when signing isn't set up.
-const signUpload = (params) => {
+// Signs upload parameters the server chose (the browser sends exactly these),
+// with the current time added. null when signing isn't set up.
+const signUpload = (chosen = {}) => {
   const k = keys();
+  const params = { ...chosen, timestamp: Math.round(Date.now() / 1000) };
   return k && {
     cloudName: CLOUDINARY_CLOUD_NAME,
     apiKey: k.api_key,
-    ...params,
+    params,
     signature: cloudinary.utils.api_sign_request(params, k.api_secret),
   };
 };
@@ -68,6 +70,7 @@ const privateFileUrl = ({ publicId, version }) => {
     version,
     sign_url: true,
     secure: true,
+    urlAnalytics: false, // no SDK tracking parameter on the link
     ...k,
   });
 };

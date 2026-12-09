@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { pipeline } = require("stream");
 const express = require("express");
 const axios = require("axios");
 const { collections } = require("../config/db");
@@ -45,7 +46,6 @@ const BAD_LINK = {
 router.post("/upload-signature", authenticateToken, (req, res) => {
   const signed = signUpload({
     public_id: `documents/${req.user._id}/${crypto.randomUUID()}`,
-    timestamp: Math.round(Date.now() / 1000),
     type: "authenticated",
   });
   if (!signed) {
@@ -83,9 +83,10 @@ router.get(
     if (!fetchUrl) {
       return res.status(503).json({ success: false, message: "Private documents are not set up yet." });
     }
+    let upstream;
     try {
-      const axiosRes = await axios.get(fetchUrl, {
-        responseType: "arraybuffer",
+      upstream = await axios.get(fetchUrl, {
+        responseType: "stream", // streamed: Vercel caps a buffered reply at 4.5 MB
         maxRedirects: 0, // a redirect could lead anywhere
         headers: {
           "User-Agent":
@@ -93,19 +94,18 @@ router.get(
           Accept: "application/pdf,*/*",
         },
       });
-      const buffer = Buffer.from(axiosRes.data);
-      res.set("Content-Type", "application/pdf");
-      res.set(
-        "Content-Disposition",
-        download === "1" ? "attachment; filename=document.pdf" : "inline",
-      );
-      res.send(buffer);
     } catch (error) {
       return res.status(502).json({
         success: false,
         message: `Failed to fetch document: ${error.message}`,
       });
     }
+    res.set("Content-Type", "application/pdf");
+    res.set(
+      "Content-Disposition",
+      download === "1" ? "attachment; filename=document.pdf" : "inline",
+    );
+    pipeline(upstream.data, res, (err) => err && console.error("[Proxy] stream ended early:", err.message));
   }),
 );
 

@@ -4,6 +4,7 @@
 // mongod; Cloudinary itself is faked.
 const { test, before, after, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
+const { Readable } = require("stream");
 const { ObjectId } = require("mongodb");
 const { startTestServer } = require("./testServer");
 
@@ -18,7 +19,7 @@ after(() => srv?.stop());
 beforeEach(async () => {
   await srv.collections.users.deleteMany({});
   srv.axiosGet.mock.resetCalls();
-  srv.axiosGet.mock.mockImplementation(async () => ({ data: Buffer.from("%PDF-1.4 fake") }));
+  srv.axiosGet.mock.mockImplementation(async () => ({ data: Readable.from([Buffer.from("%PDF-1.4 fake")]) }));
   const res = await srv.call("POST", "/api/users", { name: "S", email: "s@example.com", password: "secret123" });
   token = res.body.token;
   await srv.collections.documents.deleteMany({});

@@ -9,7 +9,7 @@
  * ⚠️  Do NOT set this to the frontend URL — it must point to the Express server.
  */
 const getApiBaseUrl = () => {
-  const envUrl = import.meta.env.VITE_API_URL;
+  const envUrl = import.meta.env?.VITE_API_URL;
   if (envUrl && typeof envUrl === "string" && envUrl.trim()) {
     const url = envUrl.trim();
     if (url.startsWith("http://") || url.startsWith("https://")) {

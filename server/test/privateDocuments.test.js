@@ -5,6 +5,7 @@
 // Real server, throwaway mongod; Cloudinary is faked (signing is local math).
 const { test, before, after, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
+const { Readable } = require("stream");
 const cloudinary = require("cloudinary").v2;
 const { startTestServer } = require("./testServer");
 
@@ -28,7 +29,7 @@ beforeEach(async () => {
   await srv.collections.users.deleteMany({});
   await srv.collections.documents.deleteMany({});
   srv.axiosGet.mock.resetCalls();
-  srv.axiosGet.mock.mockImplementation(async () => ({ data: Buffer.from("%PDF-1.4 fake") }));
+  srv.axiosGet.mock.mockImplementation(async () => ({ data: Readable.from([Buffer.from("%PDF-1.4 fake")]) }));
   a = await signUp("a@example.com");
   b = await signUp("b@example.com");
   admin = await signUp("boss@example.com");
@@ -38,7 +39,9 @@ beforeEach(async () => {
 test("the upload signature covers only what the server chose, in the student's own folder", async () => {
   const res = await sign(a.token, { public_id: `documents/${b.data._id}/x`, folder: "evil", type: "upload", timestamp: 1 });
   assert.equal(res.status, 200);
-  const { cloudName, apiKey, public_id, timestamp, type, signature } = res.body;
+  const { cloudName, apiKey, params, signature } = res.body;
+  const { public_id, timestamp, type } = params;
+  assert.deepEqual(Object.keys(params).sort(), ["public_id", "timestamp", "type"], "nothing from the request");
   assert.equal(cloudName, "test-cloud");
   assert.equal(apiKey, KEY);
   assert.equal(type, "authenticated");
@@ -46,7 +49,32 @@ test("the upload signature covers only what the server chose, in the student's o
   assert.ok(Math.abs(timestamp - Date.now() / 1000) < 60, "the server's clock, not the request's");
   assert.equal(signature, cloudinary.utils.api_sign_request({ public_id, timestamp, type }, SECRET));
   assert.ok(!JSON.stringify(res.body).includes(SECRET), "the secret never leaves the server");
-  assert.notEqual((await sign(a.token)).body.public_id, public_id, "a new file name every time");
+  assert.notEqual((await sign(a.token)).body.params.public_id, public_id, "a new file name every time");
+});
+
+test("admin uploads (blog, stories) are signed as plain public uploads, for admins only", async () => {
+  const adminSign = (token, body) => srv.call("POST", "/api/admin/upload-signature", body, token);
+  const res = await adminSign(admin.token, { type: "authenticated", public_id: `documents/${a.data._id}/x` });
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.keys(res.body.params), ["timestamp"], "no name, folder or type from the request");
+  assert.equal(res.body.signature, cloudinary.utils.api_sign_request(res.body.params, SECRET));
+  assert.equal((await adminSign(a.token)).status, 403);
+  assert.equal((await adminSign()).status, 401);
+  delete process.env.CLOUDINARY_API_SECRET;
+  assert.equal((await adminSign(admin.token)).status, 503);
+});
+
+test("performance: a large document is streamed through, never held whole in memory", async () => {
+  const big = Buffer.alloc(6 * 1024 * 1024, 0x41); // over Vercel's 4.5 MB cap for a buffered reply
+  srv.axiosGet.mock.mockImplementation(async () => ({ data: Readable.from([big.subarray(0, 3e6), big.subarray(3e6)]) }));
+  await srv.call("PUT", "/api/documents", { cv: privateLink(a.data._id) }, a.token);
+  const t0 = performance.now();
+  const res = await proxy(privateLink(a.data._id, "f1", ""), a.token);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-length"), null, "no length up front: streamed, not buffered");
+  assert.equal(res.text.length, big.length);
+  assert.equal(srv.axiosGet.mock.calls[0].arguments[1].responseType, "stream");
+  assert.ok(performance.now() - t0 < 1000);
 });
 
 test("a private link is saved without its signature and opened only through a link the server signs", async () => {
@@ -61,7 +89,7 @@ test("a private link is saved without its signature and opened only through a li
   const fetched = srv.axiosGet.mock.calls[0].arguments[0];
   const expected = cloudinary.url(`documents/${a.data._id}/f1`, {
     cloud_name: "test-cloud", resource_type: "raw", type: "authenticated", version: "1700000000",
-    sign_url: true, secure: true, api_key: KEY, api_secret: SECRET,
+    sign_url: true, secure: true, urlAnalytics: false, api_key: KEY, api_secret: SECRET,
   });
   assert.equal(fetched, expected);
   assert.match(fetched, /\/raw\/authenticated\/s--[A-Za-z0-9_-]{8}--\/v1700000000\//);
