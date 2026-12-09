@@ -94,6 +94,27 @@ const requireAdmin = (req, res, next) => {
       message: "Access denied. Admin privileges required.",
     });
   }
+  if (req.method !== "GET") {
+    // Every admin change is logged: who, what and the result, never the request
+    // body. The entry is written before the reply goes out, because a
+    // serverless function may stop as soon as the reply is sent.
+    const reply = res.json.bind(res);
+    res.json = (body) => {
+      collections.adminLog
+        .insertOne({
+          at: new Date(),
+          adminId: req.user._id,
+          adminEmail: req.user.email,
+          method: req.method,
+          path: req.originalUrl,
+          status: res.statusCode,
+        })
+        .catch((err) => console.error("[AdminLog] not written:", err.message))
+        .then(() => reply(body))
+        .catch(next); // e.g. a second reply: to the error handler, as before
+      return res;
+    };
+  }
   next();
 };
 

@@ -340,7 +340,8 @@
 }
 
 /* Role management */
-.students-info-page .admins-section {
+.students-info-page .admins-section,
+.students-info-page .activity-section {
   margin-bottom: 24px;
   padding: 16px 20px;
   background: #fff;
@@ -351,12 +352,14 @@
   margin: 0 0 12px;
   font-size: 1rem;
 }
-.students-info-page .admins-section ul {
+.students-info-page .admins-section ul,
+.students-info-page .activity-section ul {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.students-info-page .admins-section li {
+.students-info-page .admins-section li,
+.students-info-page .activity-section li {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -364,7 +367,8 @@
   padding: 8px 0;
   border-top: 1px solid #f1f1f1;
 }
-.students-info-page .admins-section li:first-child {
+.students-info-page .admins-section li:first-child,
+.students-info-page .activity-section li:first-child {
   border-top: none;
 }
 .students-info-page .role-actions {
@@ -372,6 +376,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.students-info-page .activity-section summary {
+  cursor: pointer;
+  font-weight: 600;
 }
 .students-info-page .account-disabled {
   display: inline-block;

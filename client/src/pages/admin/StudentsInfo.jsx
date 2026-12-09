@@ -307,6 +307,20 @@ export default function StudentsInfo() {
   const [error, setError] = useState(null);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [search, setSearch] = useState("");
+  const [activity, setActivity] = useState([]);
+
+  // The log of admin changes; reloaded after each change made on this page.
+  const loadActivity = async () => {
+    const response = await fetch(`${API_BASE_URL}/admin/activity`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+    }).catch(() => null);
+    const data = response?.ok ? await response.json().catch(() => null) : null;
+    if (data?.data) setActivity(data.data);
+  };
+
+  useEffect(() => {
+    loadActivity();
+  }, []);
 
   useEffect(() => {
     const fetchStudents = async () => {
@@ -362,6 +376,7 @@ export default function StudentsInfo() {
       setRoleError(err.message);
     } finally {
       setSelectedStudent(null);
+      loadActivity();
     }
   };
 
@@ -390,6 +405,7 @@ export default function StudentsInfo() {
       setRoleError(err.message);
     } finally {
       setSelectedStudent(null); // close the modal so the result or error is visible
+      loadActivity();
     }
   };
 
@@ -437,6 +453,24 @@ export default function StudentsInfo() {
             ))}
           </ul>
         </div>
+      )}
+
+      {activity.length > 0 && (
+        <details className="activity-section">
+          <summary>Recent admin activity ({activity.length})</summary>
+          <ul>
+            {activity.map((e) => (
+              <li key={e._id}>
+                <span>
+                  {new Date(e.at).toLocaleString()} <span className="text-muted">{e.adminEmail}</span>
+                </span>
+                <span className="text-muted">
+                  {e.method} {e.path} ({e.status})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {loading && (
