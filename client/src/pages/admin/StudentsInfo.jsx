@@ -164,7 +164,11 @@ function StudentDetailModal({ student, onClose, onMakeAdmin }) {
                   : "Password account (email not verified)"}
               </span>
             </span>
-            <ConfirmButton label="Make admin" onConfirm={() => onMakeAdmin(student)} />
+            {student.authProvider === "google" ? (
+              <ConfirmButton label="Make admin" onConfirm={() => onMakeAdmin(student)} />
+            ) : (
+              <span className="text-muted role-signin">Only Google sign-in accounts can be made admin</span>
+            )}
           </div>
 
           {/* Personal Information */}

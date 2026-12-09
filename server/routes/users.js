@@ -186,13 +186,23 @@ router.put(
       return res.status(400).json({ success: false, message: "You can't change your own role." });
     }
 
+    // Only accounts whose email Google has verified can become admin: a password
+    // sign-up never proves it owns the address. Demoting works for any account.
+    const filter = { _id: new ObjectId(id) };
+    if (isAdmin) filter.authProvider = "google";
     const user = await collections.users.findOneAndUpdate(
-      { _id: new ObjectId(id) },
+      filter,
       // Who changed the role and when, so an unexpected admin can be traced.
       { $set: { isAdmin, roleChangedBy: req.user._id, roleChangedAt: new Date(), updatedAt: new Date() } },
       { returnDocument: "after" },
     );
     if (!user) {
+      if (isAdmin && (await collections.users.findOne({ _id: new ObjectId(id) }))) {
+        return res.status(400).json({
+          success: false,
+          message: "Only accounts that sign in with Google can be made admin.",
+        });
+      }
       return res.status(404).json({ success: false, message: "User not found" });
     }
     res.status(200).json({

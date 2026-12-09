@@ -51,7 +51,7 @@ test("a pending reset code is never sent back to the browser", async () => {
     me: await srv.call("GET", "/api/auth/me", undefined, student.body.token),
     profile: await srv.call("PUT", "/api/users/me/profile", { city: "Dublin" }, student.body.token),
     userList: await srv.call("GET", "/api/users", undefined, admin),
-    role: await srv.call("PUT", `/api/users/${id}/role`, { isAdmin: true }, admin),
+    role: await srv.call("PUT", `/api/users/${id}/role`, { isAdmin: false }, admin),
     googleLink: await srv.call("POST", "/api/auth/google", { idToken: googleToken({ sub: "g-s", email: EMAIL }) }),
   };
   for (const [name, res] of Object.entries(replies)) {
