@@ -12,6 +12,9 @@ const {
 
 const router = express.Router();
 
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_MS = 60 * 1000;
+
 // Firebase ID tokens are RS256 JWTs signed by Google with rotating public keys.
 // The project ID is public (it ships in the client bundle).
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "fineanswer-e4c30";
@@ -160,16 +163,37 @@ router.post(
     }
 
     const otp = String(crypto.randomInt(100000, 1000000));
-    const resetOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
+    const now = Date.now();
 
-    await collections.users.updateOne(
-      { _id: user._id },
-      { $set: { resetOtp: otp, resetOtpExpiry, resetOtpAttempts: 0, updatedAt: new Date() } },
+    // One new code per minute at most: caps guessing (5 per code) and stops
+    // the endpoint being used to flood someone's inbox.
+    const issued = await collections.users.updateOne(
+      {
+        _id: user._id,
+        $or: [
+          { resetOtpExpiry: { $exists: false } },
+          { resetOtpExpiry: { $lte: new Date(now + OTP_TTL_MS - OTP_RESEND_MS) } },
+        ],
+      },
+      {
+        $set: {
+          resetOtp: otp,
+          resetOtpExpiry: new Date(now + OTP_TTL_MS),
+          resetOtpAttempts: 0,
+          updatedAt: new Date(),
+        },
+      },
     );
+    if (!issued.modifiedCount) return res.status(200).json(successResponse);
 
     try {
       await sendOTPemail(email, otp);
     } catch {
+      // Clear the unsent code so the user can ask again straight away.
+      await collections.users.updateOne(
+        { _id: user._id },
+        { $unset: { resetOtp: "", resetOtpExpiry: "", resetOtpAttempts: "" } },
+      );
       return res.status(500).json({
         success: false,
         message:
