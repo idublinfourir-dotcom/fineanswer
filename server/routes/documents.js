@@ -1,30 +1,12 @@
+const crypto = require("crypto");
+const { pipeline } = require("stream");
 const express = require("express");
 const axios = require("axios");
 const { collections } = require("../config/db");
 const { asyncHandler, authenticateToken } = require("../middleware/auth");
+const { ourUpload, privateFileUrl, privateParts, signUpload } = require("../services/cloudinary");
 
 const router = express.Router();
-
-// Only files uploaded to our own Cloudinary account (the name is public, it is
-// in every image URL). Cloudinary "fetch" URLs, on any account, relay a remote
-// site, so the host or account alone is not enough.
-const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || "dib18vtw0";
-
-// Returns the normalised URL if the server may fetch it, otherwise null.
-const allowedDocumentUrl = (url) => {
-  try {
-    const u = new URL(url);
-    const ours =
-      u.protocol === "https:" &&
-      !u.username && !u.password && !u.port &&
-      u.hostname === "res.cloudinary.com" &&
-      (u.pathname.startsWith(`/${CLOUDINARY_CLOUD_NAME}/raw/upload/`) ||
-        u.pathname.startsWith(`/${CLOUDINARY_CLOUD_NAME}/image/upload/`));
-    return ours ? u.href : null;
-  } catch {
-    return null;
-  }
-};
 
 const DOC_FIELDS = [
   "passportCopy", "cv", "sop", "englishProficiency",
@@ -32,16 +14,50 @@ const DOC_FIELDS = [
   "sscTranscript", "hscTranscript", "bachelorsTranscript", "mastersTranscript",
   "workExperience", "lors",
 ];
-// A saved document must be one of our uploads, or "" to clear it. Otherwise a
-// student could hand the admin any link to click.
-const badDocumentLink = (body) =>
-  DOC_FIELDS.some((k) => body[k] !== undefined && body[k] !== "" && !allowedDocumentUrl(body[k]));
+
+// The document links in a request, normalised, or null if any is bad. A link
+// must be one of our uploads, or "" to clear it (otherwise a student could hand
+// the admin any link to click), and a private upload must be in the student's
+// own folder.
+const documentLinks = (body, userId) => {
+  const links = {};
+  for (const k of DOC_FIELDS) {
+    if (body[k] === undefined || body[k] === "") {
+      if (body[k] === "") links[k] = "";
+      continue;
+    }
+    const href = ourUpload(body[k]);
+    const own = href && (!privateParts(href) || privateParts(href).ownerId === String(userId));
+    if (!own) return null;
+    links[k] = href;
+  }
+  return links;
+};
 const BAD_LINK = {
   success: false,
   message: "That file link is not one of our uploads. Please upload the file again.",
 };
 
-// GET /api/documents/proxy - Proxy Cloudinary PDFs (must be before /api/documents)
+// POST /api/documents/upload-signature - Lets the browser upload one private
+// document straight to Cloudinary. Everything signed is chosen here (a new
+// file in the student's own folder, private delivery), never by the request.
+// 503 until the Cloudinary key and secret are set; the browser then falls
+// back to the open preset, as before.
+router.post("/upload-signature", authenticateToken, (req, res) => {
+  const signed = signUpload({
+    public_id: `documents/${req.user._id}/${crypto.randomUUID()}`,
+    type: "authenticated",
+  });
+  if (!signed) {
+    return res.status(503).json({ success: false, message: "Private uploads are not set up yet." });
+  }
+  res.status(200).json({ success: true, ...signed });
+});
+
+// GET /api/documents/proxy - Serve a document to a signed-in user
+// (must be before /api/documents). Students open only their own documents,
+// admins any. Private files are fetched with a link signed here, which never
+// reaches the browser.
 router.get(
   "/proxy",
   authenticateToken,
@@ -50,15 +66,27 @@ router.get(
     if (!url || typeof url !== "string") {
       return res.status(400).json({ success: false, message: "URL is required" });
     }
-    const target = allowedDocumentUrl(url);
+    const target = ourUpload(url);
     if (!target) {
       return res
         .status(400)
         .json({ success: false, message: "Invalid document URL" });
     }
+    if (!req.user.isAdmin) {
+      const docs = await collections.documents.findOne({ userId: req.user._id });
+      if (!docs || !DOC_FIELDS.some((k) => docs[k] && (docs[k] === target || docs[k] === url))) {
+        return res.status(403).json({ success: false, message: "You can only open your own documents." });
+      }
+    }
+    const priv = privateParts(target);
+    const fetchUrl = priv ? privateFileUrl(priv) : target;
+    if (!fetchUrl) {
+      return res.status(503).json({ success: false, message: "Private documents are not set up yet." });
+    }
+    let upstream;
     try {
-      const axiosRes = await axios.get(target, {
-        responseType: "arraybuffer",
+      upstream = await axios.get(fetchUrl, {
+        responseType: "stream", // streamed: Vercel caps a buffered reply at 4.5 MB
         maxRedirects: 0, // a redirect could lead anywhere
         headers: {
           "User-Agent":
@@ -66,19 +94,18 @@ router.get(
           Accept: "application/pdf,*/*",
         },
       });
-      const buffer = Buffer.from(axiosRes.data);
-      res.set("Content-Type", "application/pdf");
-      res.set(
-        "Content-Disposition",
-        download === "1" ? "attachment; filename=document.pdf" : "inline",
-      );
-      res.send(buffer);
     } catch (error) {
       return res.status(502).json({
         success: false,
         message: `Failed to fetch document: ${error.message}`,
       });
     }
+    res.set("Content-Type", "application/pdf");
+    res.set(
+      "Content-Disposition",
+      download === "1" ? "attachment; filename=document.pdf" : "inline",
+    );
+    pipeline(upstream.data, res, (err) => err && console.error("[Proxy] stream ended early:", err.message));
   }),
 );
 
@@ -98,23 +125,8 @@ router.post(
   authenticateToken,
   asyncHandler(async (req, res) => {
     const userId = req.user._id;
-    const {
-      passportCopy,
-      cv,
-      sop,
-      englishProficiency,
-      sscCertificate,
-      hscCertificate,
-      bachelorsCertificate,
-      mastersCertificate,
-      sscTranscript,
-      hscTranscript,
-      bachelorsTranscript,
-      mastersTranscript,
-      workExperience,
-      lors,
-    } = req.body;
-    if (badDocumentLink(req.body)) return res.status(400).json(BAD_LINK);
+    const links = documentLinks(req.body, userId);
+    if (!links) return res.status(400).json(BAD_LINK);
 
     const existing = await collections.documents.findOne({ userId });
     if (existing) {
@@ -126,20 +138,7 @@ router.post(
 
     const newDoc = {
       userId,
-      passportCopy: passportCopy || "",
-      cv: cv || "",
-      sop: sop || "",
-      englishProficiency: englishProficiency || "",
-      sscCertificate: sscCertificate || "",
-      hscCertificate: hscCertificate || "",
-      bachelorsCertificate: bachelorsCertificate || "",
-      mastersCertificate: mastersCertificate || "",
-      sscTranscript: sscTranscript || "",
-      hscTranscript: hscTranscript || "",
-      bachelorsTranscript: bachelorsTranscript || "",
-      mastersTranscript: mastersTranscript || "",
-      workExperience: workExperience || "",
-      lors: lors || "",
+      ...Object.fromEntries(DOC_FIELDS.map((k) => [k, links[k] || ""])),
       validationStatus: "pending",
       feedback: "",
       createdAt: new Date(),
@@ -161,51 +160,12 @@ router.put(
   authenticateToken,
   asyncHandler(async (req, res) => {
     const userId = req.user._id;
-    const {
-      passportCopy,
-      cv,
-      sop,
-      englishProficiency,
-      sscCertificate,
-      hscCertificate,
-      bachelorsCertificate,
-      mastersCertificate,
-      sscTranscript,
-      hscTranscript,
-      bachelorsTranscript,
-      mastersTranscript,
-      workExperience,
-      lors,
-    } = req.body;
-    if (badDocumentLink(req.body)) return res.status(400).json(BAD_LINK);
-
-    const updateFields = { updatedAt: new Date() };
-    if (passportCopy !== undefined) updateFields.passportCopy = passportCopy;
-    if (cv !== undefined) updateFields.cv = cv;
-    if (sop !== undefined) updateFields.sop = sop;
-    if (englishProficiency !== undefined)
-      updateFields.englishProficiency = englishProficiency;
-    if (sscCertificate !== undefined)
-      updateFields.sscCertificate = sscCertificate;
-    if (hscCertificate !== undefined)
-      updateFields.hscCertificate = hscCertificate;
-    if (bachelorsCertificate !== undefined)
-      updateFields.bachelorsCertificate = bachelorsCertificate;
-    if (mastersCertificate !== undefined)
-      updateFields.mastersCertificate = mastersCertificate;
-    if (sscTranscript !== undefined) updateFields.sscTranscript = sscTranscript;
-    if (hscTranscript !== undefined) updateFields.hscTranscript = hscTranscript;
-    if (bachelorsTranscript !== undefined)
-      updateFields.bachelorsTranscript = bachelorsTranscript;
-    if (mastersTranscript !== undefined)
-      updateFields.mastersTranscript = mastersTranscript;
-    if (workExperience !== undefined)
-      updateFields.workExperience = workExperience;
-    if (lors !== undefined) updateFields.lors = lors;
+    const links = documentLinks(req.body, userId);
+    if (!links) return res.status(400).json(BAD_LINK);
 
     const updated = await collections.documents.findOneAndUpdate(
       { userId },
-      { $set: updateFields },
+      { $set: { ...links, updatedAt: new Date() } },
       { returnDocument: "after", upsert: true },
     );
 

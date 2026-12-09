@@ -9,7 +9,7 @@ import {
   FaEye,
 } from "react-icons/fa";
 import { API_BASE_URL } from "../config/api";
-import { uploadDocumentToCloudinary } from "../utils/cloudinary";
+import { uploadPrivateDocument } from "../utils/cloudinary";
 import "../css/documentChecklist.css";
 
 const documentFields = [
@@ -89,6 +89,8 @@ export default function DocumentChecklist() {
       }
       setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
     } catch {
+      // A private file has no direct link that works: say so instead.
+      if (url.includes("/raw/authenticated/")) return alert("Could not open the document. Please try again.");
       // Fallback: open Cloudinary URL directly (web links only, never javascript: or data:)
       if (!url.startsWith("https://")) return;
       if (action === "download") {
@@ -150,7 +152,7 @@ export default function DocumentChecklist() {
 
     try {
       // Upload to Cloudinary
-      const url = await uploadDocumentToCloudinary(file);
+      const url = await uploadPrivateDocument(file);
 
       // Save/update in backend
       const token = localStorage.getItem("token");

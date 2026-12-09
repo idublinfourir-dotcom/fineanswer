@@ -7,6 +7,7 @@ const {
   authenticateToken,
   requireAdmin,
 } = require("../middleware/auth");
+const { signUpload } = require("../services/cloudinary");
 
 const router = express.Router();
 
@@ -142,6 +143,17 @@ router.delete(
       .json({ success: true, message: "User documents deleted successfully" });
   }),
 );
+
+// POST /api/admin/upload-signature - Signs one public upload (blog images and
+// PDFs, success stories), so the open upload preset can be switched off. 503
+// until the Cloudinary key is set; the page then uses the preset as before.
+router.post("/upload-signature", authenticateToken, requireAdmin, (req, res) => {
+  const signed = signUpload();
+  if (!signed) {
+    return res.status(503).json({ success: false, message: "Signed uploads are not set up yet." });
+  }
+  res.status(200).json({ success: true, ...signed });
+});
 
 // GET /api/admin/activity - The 100 most recent admin changes, newest first
 router.get(

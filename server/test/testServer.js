@@ -103,7 +103,7 @@ async function startTestServer(mock) {
     const text = await res.text();
     let json = null;
     try { json = JSON.parse(text); } catch { /* not JSON */ }
-    return { status: res.status, headers: res.headers, body: json };
+    return { status: res.status, headers: res.headers, body: json, text };
   };
 
   // First request waits for the database connection; then make sure it is ours.

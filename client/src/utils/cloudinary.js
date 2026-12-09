@@ -1,7 +1,9 @@
-// Cloudinary upload utility
-export const uploadImageToCloudinary = async (file) => {
-  const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
-  const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
+import { API_BASE_URL } from "../config/api.js";
+
+// Upload with the open preset (used until the server has the Cloudinary key)
+const presetImageUpload = async (file) => {
+  const cloudName = import.meta.env?.VITE_CLOUDINARY_CLOUD_NAME;
+  const uploadPreset = import.meta.env?.VITE_CLOUDINARY_UPLOAD_PRESET;
 
   // Validate environment variables
   if (!cloudName) {
@@ -48,10 +50,10 @@ export const uploadImageToCloudinary = async (file) => {
   }
 };
 
-// Upload PDF/document to Cloudinary - raw/upload for documents
-export const uploadDocumentToCloudinary = async (file) => {
-  const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
-  const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
+// Upload PDF/document with the open preset - raw/upload for documents
+const presetDocumentUpload = async (file) => {
+  const cloudName = import.meta.env?.VITE_CLOUDINARY_CLOUD_NAME;
+  const uploadPreset = import.meta.env?.VITE_CLOUDINARY_UPLOAD_PRESET;
 
   if (!cloudName) {
     throw new Error('Cloudinary cloud name is not configured.');
@@ -103,3 +105,42 @@ export const cldImg = (url, width) =>
   url?.startsWith("https://res.cloudinary.com/")
     ? url.replace("/image/upload/", `/image/upload/f_auto,q_auto,c_limit,w_${width}/`)
     : url;
+
+// Upload signed by our server, which chooses the parameters (for a student
+// document: its name, the student's folder and private delivery). null when
+// the server has no Cloudinary key yet (503), or is an older one without the
+// route (404, e.g. mid-deploy or after a rollback): the open preset is used.
+export const signedUpload = async (file, resourceType, route) => {
+  const res = await fetch(`${API_BASE_URL}${route}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+  });
+  if (res.status === 503 || res.status === 404) return null;
+  const sig = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(sig.message || "Could not start the upload");
+
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("api_key", sig.apiKey);
+  formData.append("signature", sig.signature);
+  for (const [k, v] of Object.entries(sig.params)) formData.append(k, v);
+  const response = await fetch(`https://api.cloudinary.com/v1_1/${sig.cloudName}/${resourceType}/upload`, {
+    method: "POST",
+    body: formData,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.secure_url) {
+    throw new Error(data.error?.message || `Upload failed: ${response.status}`);
+  }
+  return data.secure_url;
+};
+
+// Admin uploads (blog, success stories): public files.
+export const uploadImageToCloudinary = async (file) =>
+  (await signedUpload(file, "image", "/admin/upload-signature")) ?? presetImageUpload(file);
+export const uploadDocumentToCloudinary = async (file) =>
+  (await signedUpload(file, "raw", "/admin/upload-signature")) ?? presetDocumentUpload(file);
+
+// A student's document: private, opened only through our server.
+export const uploadPrivateDocument = async (file) =>
+  (await signedUpload(file, "raw", "/documents/upload-signature")) ?? presetDocumentUpload(file);
