@@ -76,7 +76,6 @@ cd ../server && npm install
 DB_USER=your_mongodb_user
 DB_PASSWORD=your_mongodb_password
 JWT_SECRET=your_jwt_secret
-ADMIN_EMAIL=admin@yourdomain.com
 
 # For forgot-password emails
 FRONTEND_URL=http://localhost:5173
@@ -103,6 +102,10 @@ VITE_MESSAGINGSENDERID=...
 VITE_APPID=...
 VITE_MEASUREMENTID=...
 ```
+
+**Admin access**
+
+Admin is a role stored on each user (`isAdmin`). New accounts are students, logins never change the role, and only an admin can change it, from the Students Info page (`PUT /api/users/:id/role`). Admins cannot change their own role. On a fresh database, give the first admin the role by hand: `db.usersCollection.updateOne({ email: "you@example.com" }, { $set: { isAdmin: true } })`.
 
 ### 3. Run
 
@@ -138,6 +141,7 @@ cd ../server && npm start
 | GET    | `/api/users`                      | List users (admin)      |
 | GET    | `/api/users/me/progress-tracker`  | Own progress (auth)     |
 | PUT    | `/api/users/:id/progress-tracker` | Update progress (admin) |
+| PUT    | `/api/users/:id/role`             | Make admin or student (admin) |
 | GET    | `/api/success-stories`            | Public success stories  |
 | POST   | `/api/success-stories`            | Create story (admin)    |
 | DELETE | `/api/success-stories/:id`        | Delete story (admin)    |

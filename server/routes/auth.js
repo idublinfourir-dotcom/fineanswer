@@ -12,10 +12,6 @@ const {
 
 const router = express.Router();
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@fineanswer.com";
-const isAdminUser = (email) =>
-  email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
-
 const generateToken = (userId) =>
   jwt.sign({ userId }, JWT_SECRET, { expiresIn: "30d" });
 
@@ -120,15 +116,6 @@ router.post(
       return res
         .status(401)
         .json({ success: false, message: "Invalid email or password" });
-    }
-
-    const adminStatus = isAdminUser(user.email);
-    if (user.isAdmin !== adminStatus) {
-      await collections.users.updateOne(
-        { _id: user._id },
-        { $set: { isAdmin: adminStatus, updatedAt: new Date() } },
-      );
-      user.isAdmin = adminStatus;
     }
 
     const token = generateToken(user._id.toString());
@@ -309,7 +296,6 @@ router.post(
       user = await collections.users.findOne({ email });
 
       if (user) {
-        const adminStatus = isAdminUser(email);
         await collections.users.updateOne(
           { _id: user._id },
           {
@@ -317,21 +303,19 @@ router.post(
               googleId,
               authProvider: "google",
               picture: picture || user.picture,
-              isAdmin: adminStatus,
               updatedAt: new Date(),
             },
           },
         );
         user = await collections.users.findOne({ _id: user._id });
       } else {
-        const adminStatus = isAdminUser(email);
         const newUser = {
           name: name || email.split("@")[0],
           email,
           googleId,
           authProvider: "google",
           picture: picture || null,
-          isAdmin: adminStatus,
+          isAdmin: false, // admin is granted per user via PUT /api/users/:id/role
           progressTracker: [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -339,15 +323,6 @@ router.post(
         const result = await collections.users.insertOne(newUser);
         user = await collections.users.findOne({ _id: result.insertedId });
       }
-    }
-
-    const adminStatus = isAdminUser(user.email);
-    if (user.isAdmin !== adminStatus) {
-      await collections.users.updateOne(
-        { _id: user._id },
-        { $set: { isAdmin: adminStatus, updatedAt: new Date() } },
-      );
-      user.isAdmin = adminStatus;
     }
 
     const token = generateToken(user._id.toString());

@@ -12,10 +12,6 @@ const {
 
 const router = express.Router();
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@fineanswer.com";
-const isAdminUser = (email) =>
-  email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
-
 // POST /api/users - Register a new user
 router.post(
   "/",
@@ -64,12 +60,11 @@ router.post(
       });
     }
 
-    const adminStatus = isAdminUser(email);
     const newUser = {
       name,
       email,
       authProvider,
-      isAdmin: adminStatus,
+      isAdmin: false, // admin is granted per user via PUT /api/users/:id/role
       progressTracker: [],
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -169,6 +164,47 @@ router.put(
     res.status(200).json({
       message: "Progress tracker updated successfully",
       user: { _id: result._id, progressTracker: result.progressTracker },
+    });
+  }),
+);
+
+// PUT /api/users/:id/role - Make a user an admin or a student (ADMIN ONLY)
+// The only place isAdmin changes after an account is created.
+router.put(
+  "/:id/role",
+  authenticateToken,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { isAdmin } = req.body ?? {};
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid user ID format" });
+    }
+    if (typeof isAdmin !== "boolean") {
+      return res.status(400).json({ success: false, message: "isAdmin must be true or false" });
+    }
+    // Admins can't change their own role, so the last admin can't remove themselves.
+    // ponytail: two admins demoting each other at the same instant could still
+    // leave none; fix that one in the database if it ever happens.
+    if (req.user._id.equals(new ObjectId(id))) {
+      return res.status(400).json({ success: false, message: "You can't change your own role." });
+    }
+
+    const user = await collections.users.findOneAndUpdate(
+      { _id: new ObjectId(id) },
+      { $set: { isAdmin, updatedAt: new Date() } },
+      {
+        returnDocument: "after",
+        projection: { password: 0, resetOtp: 0, resetOtpExpiry: 0, resetOtpAttempts: 0 },
+      },
+    );
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+    res.status(200).json({
+      success: true,
+      message: isAdmin ? "User is now an admin" : "User is now a student",
+      data: user,
     });
   }),
 );
