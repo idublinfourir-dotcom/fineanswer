@@ -30,13 +30,15 @@ test("sends exactly the server's signed fields to Cloudinary, never a preset", a
   assert.equal(form.get("signature"), "sig1");
 });
 
-test("no Cloudinary key on the server (503): falls back to the open preset", async () => {
+test("no Cloudinary key (503) or an older server (404): falls back to the open preset", async () => {
   replies.push([503, { success: false }]);
   assert.equal(await signedUpload(file, "raw", "/documents/upload-signature"), null);
+  replies.push([404, { success: false }]);
+  assert.equal(await signedUpload(file, "image", "/admin/upload-signature"), null);
   replies.push([503, { success: false }]);
   // The preset upload needs the Vite settings, absent here: proves the fallback ran.
   await assert.rejects(uploadPrivateDocument(file), /cloud name is not configured/);
-  assert.equal(calls.length, 2, "nothing sent to Cloudinary");
+  assert.equal(calls.length, 3, "nothing sent to Cloudinary");
 });
 
 test("errors from our server or Cloudinary reach the page", async () => {

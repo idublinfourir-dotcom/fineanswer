@@ -108,13 +108,14 @@ export const cldImg = (url, width) =>
 
 // Upload signed by our server, which chooses the parameters (for a student
 // document: its name, the student's folder and private delivery). null when
-// the server has no Cloudinary key yet (503): the open preset is used instead.
+// the server has no Cloudinary key yet (503), or is an older one without the
+// route (404, e.g. mid-deploy or after a rollback): the open preset is used.
 export const signedUpload = async (file, resourceType, route) => {
   const res = await fetch(`${API_BASE_URL}${route}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
   });
-  if (res.status === 503) return null;
+  if (res.status === 503 || res.status === 404) return null;
   const sig = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(sig.message || "Could not start the upload");
 
