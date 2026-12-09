@@ -1,5 +1,5 @@
-// Access control across the whole API: every route the app mounts is read
-// from index.js and the route files, then each guarded route is called as a
+// Access control across the whole API: every route is read from index.js
+// (its own routes and the mounted route files), then each guarded route is called as a
 // visitor (expect 401) and as a student (admin routes: expect 403). The public
 // and student-level routes are pinned, so a new or weakened route fails this
 // test until it is listed on purpose. Public routes are not called (payment gateway, mail,
@@ -11,6 +11,7 @@ const path = require("node:path");
 const { startTestServer } = require("./testServer");
 
 const PUBLIC = [
+  "GET /", "GET /api/health",
   "GET /api/blogs/", "GET /api/blogs/:id", "GET /api/events/", "GET /api/jobs/", "GET /api/jobs/:id",
   "GET /api/programs/search", "GET /api/success-stories/", "GET /api/videos/", "GET /api/videos/:id",
   "GET /sitemap.xml",
@@ -40,7 +41,8 @@ before(async () => {
   const onDisk = fs.readdirSync(path.join(__dirname, "../routes")).map((f) => f.replace(/\.js$/, ""));
   assert.deepEqual(onDisk.filter((f) => !mounts.some((m) => m.file === f)), [], "a route file is not mounted where this test can see it");
 
-  routes = [];
+  routes = [...index.matchAll(/app\.(get|post|put|patch|delete)\(\s*"([^"]+)"/g)]
+    .map(([, method, url]) => ({ key: `${method.toUpperCase()} ${url}`, guard: "public" })); // declared on app, no guard
   for (const { prefix, file } of mounts) {
     const mod = require(`../routes/${file}`);
     const router = typeof mod === "function" ? mod : Object.values(mod).find((v) => typeof v === "function" && v.stack);
