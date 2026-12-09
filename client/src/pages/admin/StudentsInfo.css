@@ -373,6 +373,10 @@
   justify-content: space-between;
   gap: 12px;
 }
+.students-info-page .role-signin {
+  display: block;
+  font-size: 0.85em;
+}
 .students-info-page .role-confirm {
   display: inline-flex;
   gap: 8px;

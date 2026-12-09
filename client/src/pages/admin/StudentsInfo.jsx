@@ -155,7 +155,15 @@ function StudentDetailModal({ student, onClose, onMakeAdmin }) {
           </div>
 
           <div className="detail-section role-actions">
-            <span>Role: Student</span>
+            {/* Password sign-ups never prove they own the email, so say which kind this is before promoting. */}
+            <span>
+              Role: Student
+              <span className="text-muted role-signin">
+                {student.authProvider === "google"
+                  ? "Signs in with Google (email verified)"
+                  : "Password account (email not verified)"}
+              </span>
+            </span>
             <ConfirmButton label="Make admin" onConfirm={() => onMakeAdmin(student)} />
           </div>
 
