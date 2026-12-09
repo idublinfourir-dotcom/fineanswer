@@ -393,7 +393,11 @@ export default function StudentsInfo() {
                 <span>
                   {a.name || "No name"} <span className="text-muted">{a.email}</span>
                 </span>
-                <ConfirmButton label="Remove admin" onConfirm={() => changeRole(a, false)} />
+                {a.isOwner ? (
+                  <span className="text-muted">Owner</span>
+                ) : (
+                  <ConfirmButton label="Remove admin" onConfirm={() => changeRole(a, false)} />
+                )}
               </li>
             ))}
           </ul>

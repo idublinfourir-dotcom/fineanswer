@@ -163,6 +163,26 @@ test("security: hostile input is refused and nothing else on the user changes", 
   assert.equal(stored.password, undefined, "no password was set");
 });
 
+test("security: nobody can remove the owner's admin role, and no request can make an owner", async () => {
+  const owner = await makeAdmin("owner@example.com");
+  await collections.users.updateOne({ _id: new ObjectId(owner.id) }, { $set: { isOwner: true } });
+  const admin = await makeAdmin("boss@example.com");
+
+  const res = await setRole(owner.id, false, admin.token);
+  assert.equal(res.status, 403);
+  assert.match(res.body.message, /owner/);
+  assert.equal(await canUseAdminRoute(owner.token), 200);
+  // The owner can still demote other admins.
+  assert.equal((await setRole(admin.id, false, owner.token)).status, 200);
+
+  // isOwner sent anywhere is ignored.
+  const s = await signUp("s@example.com", { isOwner: true });
+  await call("PUT", "/api/users/me/profile", { isOwner: true, name: "S" }, s.token);
+  const g = await googleUp("g@example.com");
+  await call("PUT", `/api/users/${g.id}/role`, { isAdmin: true, isOwner: true }, owner.token);
+  assert.equal(await collections.users.countDocuments({ isOwner: true }), 1);
+});
+
 test("security: only Google sign-in accounts can be made admin; anyone can be demoted", async () => {
   const admin = await makeAdmin("boss@example.com");
   const password = await signUp("p@example.com");

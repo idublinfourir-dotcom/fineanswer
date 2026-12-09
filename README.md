@@ -106,7 +106,7 @@ VITE_MEASUREMENTID=...
 
 **Admin access**
 
-Admin is a role stored on each user (`isAdmin`). New accounts are students, logins never change the role, and only an admin can change it, from the Students Info page (`PUT /api/users/:id/role`). Admins cannot change their own role. On a fresh database, give the first admin the role by hand: `db.usersCollection.updateOne({ email: "you@example.com" }, { $set: { isAdmin: true } })`.
+Admin is a role stored on each user (`isAdmin`). New accounts are students, logins never change the role, and only an admin can change it, from the Students Info page (`PUT /api/users/:id/role`). Admins cannot change their own role, and only Google sign-in accounts can be made admin. One account can be the owner (`isOwner`): nobody can remove its admin role or disable it, so the site always keeps an admin. No route sets `isOwner`. On a fresh database, make the first admin the owner by hand (use the account's own email, as stored): `db.usersCollection.updateOne({ email: "you@example.com" }, { $set: { isAdmin: true, isOwner: true } })`.
 
 ### 3. Run
 

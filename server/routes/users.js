@@ -179,16 +179,15 @@ router.put(
     if (typeof isAdmin !== "boolean") {
       return res.status(400).json({ success: false, message: "isAdmin must be true or false" });
     }
-    // Admins can't change their own role, so the last admin can't remove themselves.
-    // ponytail: two admins demoting each other at the same instant could still
-    // leave none; fix that one in the database if it ever happens.
+    // Admins can't change their own role, and nobody can change the owner's
+    // (isOwner, set only in the database), so the site always keeps an admin.
     if (req.user._id.equals(new ObjectId(id))) {
       return res.status(400).json({ success: false, message: "You can't change your own role." });
     }
 
     // Only accounts whose email Google has verified can become admin: a password
     // sign-up never proves it owns the address. Demoting works for any account.
-    const filter = { _id: new ObjectId(id) };
+    const filter = { _id: new ObjectId(id), isOwner: { $ne: true } };
     if (isAdmin) filter.authProvider = "google";
     const user = await collections.users.findOneAndUpdate(
       filter,
@@ -197,13 +196,17 @@ router.put(
       { returnDocument: "after" },
     );
     if (!user) {
-      if (isAdmin && (await collections.users.findOne({ _id: new ObjectId(id) }))) {
-        return res.status(400).json({
-          success: false,
-          message: "Only accounts that sign in with Google can be made admin.",
-        });
+      const existing = await collections.users.findOne({ _id: new ObjectId(id) });
+      if (!existing) {
+        return res.status(404).json({ success: false, message: "User not found" });
       }
-      return res.status(404).json({ success: false, message: "User not found" });
+      if (existing.isOwner) {
+        return res.status(403).json({ success: false, message: "The owner's role can't be changed." });
+      }
+      return res.status(400).json({
+        success: false,
+        message: "Only accounts that sign in with Google can be made admin.",
+      });
     }
     res.status(200).json({
       success: true,
