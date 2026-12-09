@@ -7,6 +7,7 @@ const { collections } = require("../config/db");
 const {
   asyncHandler,
   authenticateToken,
+  publicUser,
   signToken,
 } = require("../middleware/auth");
 
@@ -119,13 +120,12 @@ router.post(
     }
 
     const token = signToken(user);
-    const { password: _, ...userWithoutPassword } = user;
 
     res.status(200).json({
       success: true,
       message: "Login successful",
       token,
-      data: userWithoutPassword,
+      data: publicUser(user),
       isAdmin: user.isAdmin || false,
     });
   }),
@@ -348,13 +348,12 @@ router.post(
     }
 
     const token = signToken(user);
-    const { password: _, ...userWithoutPassword } = user;
 
     res.status(200).json({
       success: true,
       message: "Login successful",
       token,
-      data: userWithoutPassword,
+      data: publicUser(user),
       isAdmin: user.isAdmin || false,
     });
   }),
@@ -362,11 +361,10 @@ router.post(
 
 // GET /api/auth/me
 router.get("/me", authenticateToken, (req, res) => {
-  const { password, ...userWithoutPassword } = req.user;
   res.status(200).json({
     success: true,
-    data: userWithoutPassword,
-    isAdmin: userWithoutPassword.isAdmin || false,
+    data: publicUser(req.user),
+    isAdmin: req.user.isAdmin || false,
   });
 });
 

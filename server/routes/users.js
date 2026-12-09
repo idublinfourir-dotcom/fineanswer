@@ -5,6 +5,7 @@ const { collections } = require("../config/db");
 const {
   asyncHandler,
   authenticateToken,
+  publicUser,
   requireAdmin,
   signToken,
 } = require("../middleware/auth");
@@ -75,7 +76,6 @@ router.post(
 
     const result = await collections.users.insertOne(newUser);
     const user = await collections.users.findOne({ _id: result.insertedId });
-    const { password: _, ...userWithoutPassword } = user;
 
     const token = signToken(user);
 
@@ -84,7 +84,7 @@ router.post(
       message: "User created successfully",
       token,
       isAdmin: user.isAdmin || false,
-      data: userWithoutPassword,
+      data: publicUser(user),
     });
   }),
 );
@@ -96,10 +96,9 @@ router.get(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const users = await collections.users.find({}).toArray();
-    const usersWithoutPassword = users.map(({ password, ...rest }) => rest);
     res.status(200).json({
       success: true,
-      users: usersWithoutPassword,
+      users: users.map(publicUser),
     });
   }),
 );
@@ -190,10 +189,7 @@ router.put(
     const user = await collections.users.findOneAndUpdate(
       { _id: new ObjectId(id) },
       { $set: { isAdmin, updatedAt: new Date() } },
-      {
-        returnDocument: "after",
-        projection: { password: 0, resetOtp: 0, resetOtpExpiry: 0, resetOtpAttempts: 0 },
-      },
+      { returnDocument: "after" },
     );
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
@@ -201,7 +197,7 @@ router.put(
     res.status(200).json({
       success: true,
       message: isAdmin ? "User is now an admin" : "User is now a student",
-      data: user,
+      data: publicUser(user),
     });
   }),
 );
@@ -262,11 +258,10 @@ router.put(
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    const { password: _, ...userWithoutPassword } = result;
     res.status(200).json({
       success: true,
       message: "Profile updated successfully",
-      data: userWithoutPassword,
+      data: publicUser(result),
     });
   }),
 );

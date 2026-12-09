@@ -3,7 +3,7 @@
 // fake mailer.
 const { test, before, after, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { startTestServer } = require("./testServer");
+const { startTestServer, googleToken } = require("./testServer");
 
 let srv;
 
@@ -33,6 +33,34 @@ const reset = (otp, newPassword = "new-pass1") =>
 const login = (password) => srv.call("POST", "/api/auth/login", { email: EMAIL, password });
 const storedUser = () => srv.collections.users.findOne({ email: EMAIL });
 const wrongFor = (otp) => (otp === "111111" ? "222222" : "111111");
+
+test("a pending reset code is never sent back to the browser", async () => {
+  await srv.collections.users.insertOne({
+    name: "Adm", email: "adm@example.com", authProvider: "email", isAdmin: true,
+    password: await require("bcryptjs").hash("adminpass1", 4),
+  });
+  assert.equal((await requestReset()).status, 200);
+  const code = srv.lastCode(EMAIL);
+  assert.match(code, /^\d{6}$/);
+
+  const student = await login("original1");
+  const admin = (await srv.call("POST", "/api/auth/login", { email: "adm@example.com", password: "adminpass1" })).body.token;
+  const id = student.body.data._id;
+  const replies = {
+    login: student,
+    me: await srv.call("GET", "/api/auth/me", undefined, student.body.token),
+    profile: await srv.call("PUT", "/api/users/me/profile", { city: "Dublin" }, student.body.token),
+    userList: await srv.call("GET", "/api/users", undefined, admin),
+    role: await srv.call("PUT", `/api/users/${id}/role`, { isAdmin: true }, admin),
+    googleLink: await srv.call("POST", "/api/auth/google", { idToken: googleToken({ sub: "g-s", email: EMAIL }) }),
+  };
+  for (const [name, res] of Object.entries(replies)) {
+    assert.equal(res.status, 200, name);
+    const body = JSON.stringify(res.body);
+    assert.ok(!body.includes(code), `${name} leaks the reset code`);
+    assert.ok(!body.includes("resetOtp") && !body.includes('"password"'), `${name} leaks reset or password fields`);
+  }
+});
 
 test("the reset flow works with the emailed code, which is then cleared", async () => {
   assert.equal((await requestReset()).status, 200);
