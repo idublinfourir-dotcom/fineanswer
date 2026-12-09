@@ -2,9 +2,11 @@ const { ObjectId } = require("mongodb");
 const jwt = require("jsonwebtoken");
 const { collections } = require("../config/db");
 
-// No fallback: a guessable default would let anyone forge admin tokens.
+// No fallback and no placeholder: with a known secret anyone can forge a login.
 const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET) throw new Error("JWT_SECRET is not set");
+if (!JWT_SECRET || ["your-secret-key-change-this-in-production", "your_jwt_secret"].includes(JWT_SECRET)) {
+  throw new Error("JWT_SECRET must be set to a long random value");
+}
 
 // The one place login tokens are made and checked. "v" is the user's
 // tokenVersion: a password reset bumps it, which ends every older login.

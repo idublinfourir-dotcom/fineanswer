@@ -75,6 +75,7 @@ cd ../server && npm install
 ```env
 DB_USER=your_mongodb_user
 DB_PASSWORD=your_mongodb_password
+# Long random value, e.g. from `openssl rand -hex 32`. The server refuses to start with a placeholder.
 JWT_SECRET=your_jwt_secret
 
 # For forgot-password emails
