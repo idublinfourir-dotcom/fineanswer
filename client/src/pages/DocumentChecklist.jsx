@@ -9,7 +9,7 @@ import {
   FaEye,
 } from "react-icons/fa";
 import { API_BASE_URL } from "../config/api";
-import { uploadDocumentToCloudinary } from "../utils/cloudinary";
+import { uploadPrivateDocument } from "../utils/cloudinary";
 import "../css/documentChecklist.css";
 
 const documentFields = [
@@ -150,7 +150,7 @@ export default function DocumentChecklist() {
 
     try {
       // Upload to Cloudinary
-      const url = await uploadDocumentToCloudinary(file);
+      const url = await uploadPrivateDocument(file);
 
       // Save/update in backend
       const token = localStorage.getItem("token");

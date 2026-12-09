@@ -90,6 +90,12 @@ SMTP_FROM=FineAnswer <your-email@gmail.com>
 GOOGLE_SPREADSHEET_ID=sheet_id_or_full_url
 # Service account key as a one-line JSON string. Share the sheet with its client_email.
 GOOGLE_APPLICATION_CREDENTIALS_JSON={"type":"service_account",...}
+
+# Private student documents (optional). With both set, the server signs each
+# upload and student files can only be opened through the server. Without them,
+# uploads use the open preset as before. Cloudinary console: Settings > API Keys.
+CLOUDINARY_API_KEY=your_cloudinary_api_key
+CLOUDINARY_API_SECRET=your_cloudinary_api_secret
 ```
 
 **Client (`client/.env` or `client/.env.local`)**

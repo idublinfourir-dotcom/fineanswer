@@ -24,7 +24,7 @@ const PUBLIC = [
 const LOGIN_ONLY = [
   "DELETE /api/documents/", "GET /api/auth/me", "GET /api/documents/", "GET /api/documents/proxy",
   "GET /api/users/me/progress-tracker", "POST /api/documents/", "POST /api/jobs/:id/apply",
-  "POST /api/send-message/", "PUT /api/documents/", "PUT /api/users/me/profile",
+  "POST /api/documents/upload-signature", "POST /api/send-message/", "PUT /api/documents/", "PUT /api/users/me/profile",
 ];
 
 let srv, routes, student;

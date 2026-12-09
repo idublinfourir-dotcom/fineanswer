@@ -1,8 +1,10 @@
 // Documents: saved links and the proxy accept only our own Cloudinary uploads;
-// the proxy needs a login and follows no redirects. Real server, throwaway
+// the proxy needs a login, opens a student's own files only, and follows no
+// redirects. Real server, throwaway
 // mongod; Cloudinary itself is faked.
 const { test, before, after, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
+const { ObjectId } = require("mongodb");
 const { startTestServer } = require("./testServer");
 
 let srv, token;
@@ -19,9 +21,12 @@ beforeEach(async () => {
   srv.axiosGet.mock.mockImplementation(async () => ({ data: Buffer.from("%PDF-1.4 fake") }));
   const res = await srv.call("POST", "/api/users", { name: "S", email: "s@example.com", password: "secret123" });
   token = res.body.token;
+  await srv.collections.documents.deleteMany({});
+  await srv.collections.documents.insertOne({ userId: new ObjectId(res.body.data._id), cv: OURS, sop: SCAN });
 });
 
 const OURS = "https://res.cloudinary.com/test-cloud/raw/upload/v1/docs/cv.pdf";
+const SCAN = "https://res.cloudinary.com/test-cloud/image/upload/v1/docs/scan.pdf";
 const proxy = (url, t = token, download = "0") =>
   srv.call("GET", `/api/documents/proxy?url=${encodeURIComponent(url)}&download=${download}`, undefined, t);
 
@@ -35,7 +40,19 @@ test("a signed-in user gets our own document as a PDF", async () => {
     assert.equal(c.arguments[0], OURS);
     assert.equal(c.arguments[1].maxRedirects, 0, "a redirect could lead anywhere");
   }
-  assert.equal((await proxy("https://res.cloudinary.com/test-cloud/image/upload/v1/docs/scan.pdf")).status, 200);
+  assert.equal((await proxy(SCAN)).status, 200);
+});
+
+test("security: a student cannot open a file that is not one of their documents; an admin can", async () => {
+  const other = "https://res.cloudinary.com/test-cloud/raw/upload/v1/docs/someone-else.pdf";
+  assert.equal((await proxy(other)).status, 403);
+  await srv.collections.documents.deleteMany({});
+  assert.equal((await proxy(OURS)).status, 403, "no documents record at all");
+  assert.equal(srv.axiosGet.mock.callCount(), 0);
+
+  const admin = (await srv.call("POST", "/api/users", { name: "A", email: "a@example.com", password: "secret123" })).body;
+  await srv.collections.users.updateOne({ email: "a@example.com" }, { $set: { isAdmin: true } });
+  assert.equal((await proxy(other, admin.token)).status, 200);
 });
 
 test("security: the proxy needs a valid login", async () => {
@@ -79,17 +96,20 @@ test("a failed fetch is a 502, so the page falls back to the direct link", async
   assert.equal((await proxy(OURS)).status, 502);
 });
 
-test("performance: 50 document reads take 1 DB call each, under 1s", async (t) => {
+test("performance: 50 document reads take 1 user and 1 documents call each, under 1s", async (t) => {
   const queries = srv.countUserQueries(t);
+  const docReads = t.mock.method(srv.collections.documents, "findOne");
   const runs = 50;
   const start = performance.now();
   for (let i = 0; i < runs; i++) assert.equal((await proxy(OURS)).status, 200);
   const ms = performance.now() - start;
-  assert.equal(queries.n / runs, 1, `${queries.n / runs} DB calls per read`);
+  assert.equal(queries.n / runs, 1, `${queries.n / runs} user calls per read`);
+  assert.equal(docReads.mock.callCount() / runs, 1, "one documents lookup per read");
   assert.ok(ms < 1000, `took ${ms.toFixed(0)}ms`);
 });
 
 test("security: only our own uploads can be saved as document links", async () => {
+  await srv.collections.documents.deleteMany({});
   const save = (method, body) => srv.call(method, "/api/documents", body, token);
   for (const bad of [
     "javascript:alert(1)",

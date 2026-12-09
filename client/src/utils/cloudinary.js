@@ -1,3 +1,5 @@
+import { API_BASE_URL } from "../config/api";
+
 // Cloudinary upload utility
 export const uploadImageToCloudinary = async (file) => {
   const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
@@ -103,3 +105,32 @@ export const cldImg = (url, width) =>
   url?.startsWith("https://res.cloudinary.com/")
     ? url.replace("/image/upload/", `/image/upload/f_auto,q_auto,c_limit,w_${width}/`)
     : url;
+
+// A student's document, uploaded as a private file: the server signs the upload
+// (file name, folder and privacy are its choice), so the file can only be
+// opened through our server. Until the server has the Cloudinary key it
+// answers 503, and the open upload is used as before.
+export const uploadPrivateDocument = async (file) => {
+  const res = await fetch(`${API_BASE_URL}/documents/upload-signature`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+  });
+  if (res.status === 503) return uploadDocumentToCloudinary(file);
+  const sig = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(sig.message || "Could not start the upload");
+
+  const formData = new FormData();
+  formData.append("file", file);
+  for (const k of ["api_key", "public_id", "signature", "timestamp", "type"]) {
+    formData.append(k, k === "api_key" ? sig.apiKey : sig[k]);
+  }
+  const response = await fetch(`https://api.cloudinary.com/v1_1/${sig.cloudName}/raw/upload`, {
+    method: "POST",
+    body: formData,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.secure_url) {
+    throw new Error(data.error?.message || `Document upload failed: ${response.status}`);
+  }
+  return data.secure_url;
+};
