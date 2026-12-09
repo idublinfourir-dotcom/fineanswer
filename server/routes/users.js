@@ -1,13 +1,12 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const { ObjectId } = require("mongodb");
 const { collections } = require("../config/db");
 const {
   asyncHandler,
   authenticateToken,
   requireAdmin,
-  JWT_SECRET,
+  signToken,
 } = require("../middleware/auth");
 
 const router = express.Router();
@@ -78,9 +77,7 @@ router.post(
     const user = await collections.users.findOne({ _id: result.insertedId });
     const { password: _, ...userWithoutPassword } = user;
 
-    const token = jwt.sign({ userId: user._id.toString() }, JWT_SECRET, {
-      expiresIn: "30d",
-    });
+    const token = signToken(user);
 
     res.status(201).json({
       success: true,

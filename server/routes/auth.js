@@ -7,13 +7,10 @@ const { collections } = require("../config/db");
 const {
   asyncHandler,
   authenticateToken,
-  JWT_SECRET,
+  signToken,
 } = require("../middleware/auth");
 
 const router = express.Router();
-
-const generateToken = (userId) =>
-  jwt.sign({ userId }, JWT_SECRET, { expiresIn: "30d" });
 
 // Firebase ID tokens are RS256 JWTs signed by Google with rotating public keys.
 // The project ID is public (it ships in the client bundle).
@@ -118,7 +115,7 @@ router.post(
         .json({ success: false, message: "Invalid email or password" });
     }
 
-    const token = generateToken(user._id.toString());
+    const token = signToken(user);
     const { password: _, ...userWithoutPassword } = user;
 
     res.status(200).json({
@@ -229,6 +226,7 @@ router.post(
       {
         $set: { password: hashedPassword, updatedAt: new Date() },
         $unset: { resetOtp: "", resetOtpExpiry: "", resetOtpAttempts: "" },
+        $inc: { tokenVersion: 1 }, // ends every existing login
       },
     );
 
@@ -325,7 +323,7 @@ router.post(
       }
     }
 
-    const token = generateToken(user._id.toString());
+    const token = signToken(user);
     const { password: _, ...userWithoutPassword } = user;
 
     res.status(200).json({

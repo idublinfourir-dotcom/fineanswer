@@ -1,9 +1,7 @@
 const express = require("express");
 const axios = require("axios");
-const { ObjectId } = require("mongodb");
-const jwt = require("jsonwebtoken");
 const { collections } = require("../config/db");
-const { asyncHandler, JWT_SECRET } = require("../middleware/auth");
+const { asyncHandler, userFromToken } = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -87,11 +85,7 @@ router.post(
     const authHeader = req.headers["authorization"];
     if (authHeader && authHeader.startsWith("Bearer ") && collections.users) {
       try {
-        const token = authHeader.split(" ")[1];
-        const decoded = jwt.verify(token, JWT_SECRET);
-        const user = await collections.users.findOne({
-          _id: new ObjectId(decoded.userId),
-        });
+        const user = await userFromToken(authHeader.split(" ")[1]);
         if (user) paidByUserId = user._id.toString();
       } catch {
         // ignore invalid token; use body data only
