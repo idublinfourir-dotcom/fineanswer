@@ -63,7 +63,6 @@ router.post(
       cus_name,
       cus_email,
       cus_phone,
-      userId,
       purpose,
     } = req.body;
 
@@ -80,8 +79,9 @@ router.post(
       });
     }
 
-    // Try to identify logged-in user from optional auth token
-    let paidByUserId = userId || null;
+    // The payer is whoever the login token says, never a userId in the body
+    // (a guest could otherwise file a payment under someone else's account).
+    let paidByUserId = null;
     const authHeader = req.headers["authorization"];
     if (authHeader && authHeader.startsWith("Bearer ") && collections.users) {
       try {

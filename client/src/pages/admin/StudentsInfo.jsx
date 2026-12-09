@@ -77,6 +77,7 @@ function StudentCard({ student, onViewDetails }) {
           <h4>{student.name || "No name"}</h4>
           <p className="student-email">{student.email}</p>
           <span className="student-joined">Joined {formatDate(student.createdAt)}</span>
+          {student.disabled && <span className="account-disabled">Disabled</span>}
         </div>
       </div>
       <div className="student-card-body">
@@ -96,7 +97,7 @@ function StudentCard({ student, onViewDetails }) {
   );
 }
 
-function StudentDetailModal({ student, onClose, onMakeAdmin }) {
+function StudentDetailModal({ student, onClose, onMakeAdmin, onSetDisabled }) {
   const [imgError, setImgError] = useState(false);
   const profileImageUrl = student?.picture || student?.photoURL;
   const showImage = profileImageUrl && !imgError;
@@ -155,8 +156,33 @@ function StudentDetailModal({ student, onClose, onMakeAdmin }) {
           </div>
 
           <div className="detail-section role-actions">
-            <span>Role: Student</span>
-            <ConfirmButton label="Make admin" onConfirm={() => onMakeAdmin(student)} />
+            {/* Password sign-ups never prove they own the email, so say which kind this is before promoting. */}
+            <span>
+              Role: Student
+              <span className="text-muted role-signin">
+                {student.authProvider === "google"
+                  ? "Signs in with Google (email verified)"
+                  : "Password account (email not verified)"}
+              </span>
+            </span>
+            {student.authProvider === "google" ? (
+              <ConfirmButton label="Make admin" onConfirm={() => onMakeAdmin(student)} />
+            ) : (
+              <span className="text-muted role-signin">Only Google sign-in accounts can be made admin</span>
+            )}
+          </div>
+
+          <div className="detail-section role-actions">
+            <span>
+              Account: {student.disabled ? "Disabled" : "Active"}
+              <span className="text-muted role-signin">
+                {student.disabled ? "Cannot sign in" : "Disabling signs them out everywhere"}
+              </span>
+            </span>
+            <ConfirmButton
+              label={student.disabled ? "Enable account" : "Disable account"}
+              onConfirm={() => onSetDisabled(student, !student.disabled)}
+            />
           </div>
 
           {/* Personal Information */}
@@ -281,6 +307,20 @@ export default function StudentsInfo() {
   const [error, setError] = useState(null);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [search, setSearch] = useState("");
+  const [activity, setActivity] = useState([]);
+
+  // The log of admin changes; reloaded after each change made on this page.
+  const loadActivity = async () => {
+    const response = await fetch(`${API_BASE_URL}/admin/activity`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+    }).catch(() => null);
+    const data = response?.ok ? await response.json().catch(() => null) : null;
+    if (data?.data) setActivity(data.data);
+  };
+
+  useEffect(() => {
+    loadActivity();
+  }, []);
 
   useEffect(() => {
     const fetchStudents = async () => {
@@ -318,6 +358,28 @@ export default function StudentsInfo() {
     fetchStudents();
   }, []);
 
+  const setDisabled = async (user, disabled) => {
+    setRoleError(null);
+    try {
+      const response = await fetch(`${API_BASE_URL}/users/${user._id}/status`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("token")}`,
+        },
+        body: JSON.stringify({ disabled }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Could not change the account");
+      setStudents((list) => list.map((u) => (u._id === user._id ? { ...u, ...data.data } : u)));
+    } catch (err) {
+      setRoleError(err.message);
+    } finally {
+      setSelectedStudent(null);
+      loadActivity();
+    }
+  };
+
   const changeRole = async (user, isAdmin) => {
     setRoleError(null);
     try {
@@ -343,6 +405,7 @@ export default function StudentsInfo() {
       setRoleError(err.message);
     } finally {
       setSelectedStudent(null); // close the modal so the result or error is visible
+      loadActivity();
     }
   };
 
@@ -381,11 +444,33 @@ export default function StudentsInfo() {
                 <span>
                   {a.name || "No name"} <span className="text-muted">{a.email}</span>
                 </span>
-                <ConfirmButton label="Remove admin" onConfirm={() => changeRole(a, false)} />
+                {a.isOwner ? (
+                  <span className="text-muted">Owner</span>
+                ) : (
+                  <ConfirmButton label="Remove admin" onConfirm={() => changeRole(a, false)} />
+                )}
               </li>
             ))}
           </ul>
         </div>
+      )}
+
+      {activity.length > 0 && (
+        <details className="activity-section">
+          <summary>Recent admin activity ({activity.length})</summary>
+          <ul>
+            {activity.map((e) => (
+              <li key={e._id}>
+                <span>
+                  {new Date(e.at).toLocaleString()} <span className="text-muted">{e.adminEmail}</span>
+                </span>
+                <span className="text-muted">
+                  {e.method} {e.path} ({e.status})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {loading && (
@@ -419,6 +504,7 @@ export default function StudentsInfo() {
           student={selectedStudent}
           onClose={() => setSelectedStudent(null)}
           onMakeAdmin={(student) => changeRole(student, true)}
+          onSetDisabled={setDisabled}
         />
       )}
     </div>

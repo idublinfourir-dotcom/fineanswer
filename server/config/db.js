@@ -27,6 +27,7 @@ const collections = {
   careerApplications: null,
   documents: null,
   payment: null,
+  adminLog: null,
 };
 
 const connectWithRetry = async (attempts = 5, baseDelay = 1000) => {
@@ -68,6 +69,7 @@ const connectDB = async () => {
   collections.careerApplications = db.collection("careerApplications");
   collections.documents = db.collection("documentsCollection");
   collections.payment = db.collection("paymentCollection");
+  collections.adminLog = db.collection("adminLog");
 };
 
 module.exports = { client, collections, connectDB };

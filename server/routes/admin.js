@@ -143,4 +143,15 @@ router.delete(
   }),
 );
 
+// GET /api/admin/activity - The 100 most recent admin changes, newest first
+router.get(
+  "/activity",
+  authenticateToken,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const entries = await collections.adminLog.find({}).sort({ _id: -1 }).limit(100).toArray();
+    res.status(200).json({ success: true, data: entries });
+  }),
+);
+
 module.exports = router;

@@ -25,6 +25,12 @@ const signUp = async (email, extra = {}) => {
   return { id: res.body.data._id, token: res.body.token, isAdmin: res.body.isAdmin };
 };
 const login = (email) => call("POST", "/api/auth/login", { email, password: "secret123" });
+// A Google sign-in through the real route: the only kind of account that can be made admin.
+const googleUp = async (email) => {
+  const res = await call("POST", "/api/auth/google", { idToken: googleToken({ sub: `g-${email}`, email }) });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return { id: res.body.data._id, token: res.body.token };
+};
 const makeAdmin = async (email) => {
   const u = await signUp(email);
   await collections.users.updateOne({ _id: new ObjectId(u.id) }, { $set: { isAdmin: true } });
@@ -83,7 +89,7 @@ test("a stored admin stays admin through password and Google logins", async () =
 
 test("an admin promotes and demotes; it takes effect on the user's existing session", async () => {
   const admin = await makeAdmin("boss@example.com");
-  const student = await signUp("s@example.com");
+  const student = await googleUp("s@example.com");
   assert.equal(await canUseAdminRoute(student.token), 403);
 
   const up = await setRole(student.id, true, admin.token);
@@ -91,11 +97,26 @@ test("an admin promotes and demotes; it takes effect on the user's existing sess
   assert.equal(up.body.data.isAdmin, true);
   assert.equal(up.body.data.password, undefined);
   assert.equal(await canUseAdminRoute(student.token), 200);
-  assert.equal((await login("s@example.com")).body.isAdmin, true);
+  assert.equal((await googleUp("s@example.com")).token.length > 0, true);
+  assert.equal((await call("GET", "/api/auth/me", undefined, student.token)).body.isAdmin, true);
 
   const down = await setRole(student.id, false, admin.token);
   assert.equal(down.status, 200);
   assert.equal(await canUseAdminRoute(student.token), 403);
+});
+
+test("every role change records who made it and when", async () => {
+  const admin = await makeAdmin("boss@example.com");
+  const student = await googleUp("s@example.com");
+  const before = Date.now();
+  assert.equal((await setRole(student.id, true, admin.token)).status, 200);
+  const stored = await collections.users.findOne({ _id: new ObjectId(student.id) });
+  assert.equal(String(stored.roleChangedBy), admin.id);
+  assert.ok(stored.roleChangedAt.getTime() >= before - 1000 && stored.roleChangedAt.getTime() <= Date.now());
+  // A refused change records nothing.
+  const other = await signUp("t@example.com");
+  assert.equal((await setRole(other.id, true, student.token.replace(/.$/, "x"))).status, 401);
+  assert.equal((await collections.users.findOne({ _id: new ObjectId(other.id) })).roleChangedBy, undefined);
 });
 
 test("security: only admins can change roles", async () => {
@@ -117,7 +138,8 @@ test("an admin cannot change their own role, so the last admin cannot lock every
 
 test("security: hostile input is refused and nothing else on the user changes", async () => {
   const admin = await makeAdmin("boss@example.com");
-  const student = await signUp("s@example.com");
+  const student = await googleUp("s@example.com");
+  const original = await collections.users.findOne({ _id: new ObjectId(student.id) });
 
   for (const isAdmin of ["true", 1, null, { $ne: null }, undefined]) {
     const res = await call("PUT", `/api/users/${student.id}/role`, { isAdmin }, admin.token);
@@ -137,15 +159,50 @@ test("security: hostile input is refused and nothing else on the user changes", 
   assert.equal(res.status, 200);
   const stored = await collections.users.findOne({ _id: new ObjectId(student.id) });
   assert.equal(stored.email, "s@example.com");
-  assert.equal(stored.name, "x");
-  assert.equal((await login("s@example.com")).status, 200);
+  assert.equal(stored.name, original.name);
+  assert.equal(stored.password, undefined, "no password was set");
+});
+
+test("security: nobody can remove the owner's admin role, and no request can make an owner", async () => {
+  const owner = await makeAdmin("owner@example.com");
+  await collections.users.updateOne({ _id: new ObjectId(owner.id) }, { $set: { isOwner: true } });
+  const admin = await makeAdmin("boss@example.com");
+
+  const res = await setRole(owner.id, false, admin.token);
+  assert.equal(res.status, 403);
+  assert.match(res.body.message, /owner/);
+  assert.equal(await canUseAdminRoute(owner.token), 200);
+  // The owner can still demote other admins.
+  assert.equal((await setRole(admin.id, false, owner.token)).status, 200);
+
+  // isOwner sent anywhere is ignored.
+  const s = await signUp("s@example.com", { isOwner: true });
+  await call("PUT", "/api/users/me/profile", { isOwner: true, name: "S" }, s.token);
+  const g = await googleUp("g@example.com");
+  await call("PUT", `/api/users/${g.id}/role`, { isAdmin: true, isOwner: true }, owner.token);
+  assert.equal(await collections.users.countDocuments({ isOwner: true }), 1);
+});
+
+test("security: only Google sign-in accounts can be made admin; anyone can be demoted", async () => {
+  const admin = await makeAdmin("boss@example.com");
+  const password = await signUp("p@example.com");
+  const res = await setRole(password.id, true, admin.token);
+  assert.equal(res.status, 400);
+  assert.match(res.body.message, /Google/);
+  assert.equal((await collections.users.findOne({ _id: new ObjectId(password.id) })).isAdmin, false);
+  assert.equal(await canUseAdminRoute(password.token), 403);
+
+  // A password account that is already admin (from before this rule) can still be demoted.
+  const old = await makeAdmin("old-admin@example.com");
+  assert.equal((await setRole(old.id, false, admin.token)).status, 200);
+  assert.equal(await canUseAdminRoute(old.token), 403);
 });
 
 // ── Performance ─────────────────────────────────────────────────────────────
 
 test("performance: 50 role changes take under 1.5s with at most 2 DB calls each", async (t) => {
   const admin = await makeAdmin("boss@example.com");
-  const student = await signUp("s@example.com");
+  const student = await googleUp("s@example.com");
   const queries = srv.countUserQueries(t);
 
   const runs = 50;
