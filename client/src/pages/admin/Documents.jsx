@@ -115,7 +115,9 @@ export default function AdminDocuments() {
     setLoadingPdf(url);
 
     try {
-      const res = await fetch(proxyUrl);
+      const res = await fetch(proxyUrl, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
       if (!res.ok) throw new Error("Proxy failed");
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);

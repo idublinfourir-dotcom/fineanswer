@@ -60,6 +60,7 @@ async function startTestServer(mock) {
     JWT_SECRET: "test-secret",
     ADMIN_EMAIL,
     FIREBASE_PROJECT_ID,
+    CLOUDINARY_CLOUD_NAME: "test-cloud",
     SMTP_USER: "test@example.com",
     SMTP_PASS: "test",
   });

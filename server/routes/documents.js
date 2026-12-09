@@ -5,23 +5,45 @@ const { asyncHandler, authenticateToken } = require("../middleware/auth");
 
 const router = express.Router();
 
+// Only files in our own Cloudinary account (the name is public, it is in every
+// image URL). Any other account could relay a remote site through its "fetch"
+// feature, so the host alone is not enough.
+const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || "dib18vtw0";
+
+// Returns the normalised URL if the server may fetch it, otherwise null.
+const allowedDocumentUrl = (url) => {
+  try {
+    const u = new URL(url);
+    const ours =
+      u.protocol === "https:" &&
+      !u.username && !u.password && !u.port &&
+      u.hostname === "res.cloudinary.com" &&
+      u.pathname.startsWith(`/${CLOUDINARY_CLOUD_NAME}/`);
+    return ours ? u.href : null;
+  } catch {
+    return null;
+  }
+};
+
 // GET /api/documents/proxy - Proxy Cloudinary PDFs (must be before /api/documents)
 router.get(
   "/proxy",
+  authenticateToken,
   asyncHandler(async (req, res) => {
     const { url, download } = req.query;
     if (!url || typeof url !== "string") {
       return res.status(400).json({ success: false, message: "URL is required" });
     }
-    if (!url.startsWith("https://res.cloudinary.com/")) {
+    const target = allowedDocumentUrl(url);
+    if (!target) {
       return res
         .status(400)
         .json({ success: false, message: "Invalid document URL" });
     }
     try {
-      const axiosRes = await axios.get(url, {
+      const axiosRes = await axios.get(target, {
         responseType: "arraybuffer",
-        maxRedirects: 5,
+        maxRedirects: 0, // a redirect could lead anywhere
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",

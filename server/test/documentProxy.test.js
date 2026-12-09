@@ -1,0 +1,84 @@
+// The document proxy: login required, only our own Cloudinary account, no
+// redirects. Real server, throwaway mongod; Cloudinary itself is faked.
+const { test, before, after, beforeEach, mock } = require("node:test");
+const assert = require("node:assert/strict");
+const { startTestServer } = require("./testServer");
+
+let srv, token;
+
+before(async () => {
+  srv = await startTestServer(mock);
+});
+
+after(() => srv?.stop());
+
+beforeEach(async () => {
+  await srv.collections.users.deleteMany({});
+  srv.axiosGet.mock.resetCalls();
+  srv.axiosGet.mock.mockImplementation(async () => ({ data: Buffer.from("%PDF-1.4 fake") }));
+  const res = await srv.call("POST", "/api/users", { name: "S", email: "s@example.com", password: "secret123" });
+  token = res.body.token;
+});
+
+const OURS = "https://res.cloudinary.com/test-cloud/raw/upload/v1/docs/cv.pdf";
+const proxy = (url, t = token, download = "0") =>
+  srv.call("GET", `/api/documents/proxy?url=${encodeURIComponent(url)}&download=${download}`, undefined, t);
+
+test("a signed-in user gets our own document as a PDF", async () => {
+  const res = await proxy(OURS);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/pdf");
+  assert.equal(res.headers.get("content-disposition"), "inline");
+  assert.equal((await proxy(OURS, token, "1")).headers.get("content-disposition"), "attachment; filename=document.pdf");
+  for (const c of srv.axiosGet.mock.calls) {
+    assert.equal(c.arguments[0], OURS);
+    assert.equal(c.arguments[1].maxRedirects, 0, "a redirect could lead anywhere");
+  }
+});
+
+test("security: the proxy needs a valid login", async () => {
+  assert.equal((await proxy(OURS, null)).status, 401);
+  assert.equal((await proxy(OURS, "not-a-jwt")).status, 401);
+  assert.equal(srv.axiosGet.mock.callCount(), 0);
+});
+
+test("security: anything but our own Cloudinary files is refused before any fetch", async () => {
+  const hostile = [
+    "https://res.cloudinary.com/demo/image/fetch/https://evil.com/x.pdf", // another account's fetch relay
+    "https://res.cloudinary.com/test-cloud/../demo/image/fetch/https://evil.com/x",
+    "https://res.cloudinary.com/test-cloud/%2e%2e/demo/raw/upload/x.pdf",
+    "https://res.cloudinary.com/test-cloudy/raw/upload/x.pdf",
+    "https://res.cloudinary.com.evil.com/test-cloud/x.pdf",
+    "https://res.cloudinary.com@evil.com/test-cloud/x.pdf",
+    "https://user:pw@res.cloudinary.com/test-cloud/x.pdf",
+    "https://res.cloudinary.com:8443/test-cloud/x.pdf",
+    "http://res.cloudinary.com/test-cloud/x.pdf",
+    "https://evil.com/res.cloudinary.com/test-cloud/x.pdf",
+    "http://169.254.169.254/latest/meta-data/",
+    "file:///etc/passwd",
+    "not a url",
+  ];
+  for (const url of hostile) {
+    assert.equal((await proxy(url)).status, 400, url);
+  }
+  const array = await srv.call("GET", `/api/documents/proxy?url=${encodeURIComponent(OURS)}&url=x`, undefined, token);
+  assert.equal(array.status, 400, "a repeated url parameter is not a string");
+  assert.equal(srv.axiosGet.mock.callCount(), 0, "nothing may be fetched for a refused URL");
+});
+
+test("a failed fetch is a 502, so the page falls back to the direct link", async () => {
+  srv.axiosGet.mock.mockImplementation(async () => {
+    throw new Error("Request failed with status code 302");
+  });
+  assert.equal((await proxy(OURS)).status, 502);
+});
+
+test("performance: 50 document reads take 1 DB call each, under 1s", async (t) => {
+  const queries = srv.countUserQueries(t);
+  const runs = 50;
+  const start = performance.now();
+  for (let i = 0; i < runs; i++) assert.equal((await proxy(OURS)).status, 200);
+  const ms = performance.now() - start;
+  assert.equal(queries.n / runs, 1, `${queries.n / runs} DB calls per read`);
+  assert.ok(ms < 1000, `took ${ms.toFixed(0)}ms`);
+});
