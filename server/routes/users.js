@@ -24,7 +24,7 @@ router.post(
       authProvider = "email",
     } = req.body;
 
-    if (!name || !email) {
+    if (!name || !email || typeof name !== "string" || typeof email !== "string") {
       return res.status(400).json({
         success: false,
         message: "Name and email are required fields",
@@ -39,7 +39,7 @@ router.post(
       });
     }
 
-    if (!password) {
+    if (!password || typeof password !== "string") {
       return res.status(400).json({
         success: false,
         message: "Password is required for email authentication",

@@ -249,7 +249,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email, otp, newPassword } = req.body;
 
-    if (!email || !otp || !newPassword) {
+    if (
+      !email || !otp || !newPassword ||
+      typeof email !== "string" || typeof newPassword !== "string" ||
+      !["string", "number"].includes(typeof otp)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Email, OTP, and new password are required",
