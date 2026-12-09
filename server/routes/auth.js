@@ -15,6 +15,10 @@ const router = express.Router();
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_RESEND_MS = 60 * 1000;
+// Password guessing: 10 wrong tries in a row, each within 15 minutes of the
+// last, lock the account's password login until 15 minutes after the last one.
+const LOGIN_MAX_FAILS = 10;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
 
 // Firebase ID tokens are RS256 JWTs signed by Google with rotating public keys.
 // The project ID is public (it ships in the client bundle).
@@ -86,27 +90,57 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (!email || !password || typeof email !== "string" || typeof password !== "string") {
       return res
         .status(400)
         .json({ success: false, message: "Please provide email and password" });
     }
 
-    const user = await collections.users.findOne({ email });
+    // Count this try before checking the password, in one atomic step, so
+    // parallel guesses can't slip past the limit. A success clears the count.
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - LOGIN_LOCK_MS);
+    const user = await collections.users.findOneAndUpdate(
+      {
+        email,
+        authProvider: "email",
+        password: { $exists: true },
+        $or: [
+          { loginFails: { $not: { $gte: LOGIN_MAX_FAILS } } },
+          { lastLoginFail: { $lt: cutoff } },
+        ],
+      },
+      [
+        {
+          $set: {
+            // Start counting again when the last wrong try is old.
+            loginFails: {
+              $cond: [
+                { $lt: ["$lastLoginFail", cutoff] },
+                1,
+                { $add: [{ $ifNull: ["$loginFails", 0] }, 1] },
+              ],
+            },
+            lastLoginFail: now,
+          },
+        },
+      ],
+    );
+
     if (!user) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Invalid email or password" });
-    }
-
-    if (user.authProvider !== "email") {
-      return res.status(400).json({
-        success: false,
-        message: "This email is registered with Google. Please use Google login.",
-      });
-    }
-
-    if (!user.password) {
+      const existing = await collections.users.findOne({ email });
+      if (existing && existing.authProvider !== "email") {
+        return res.status(400).json({
+          success: false,
+          message: "This email is registered with Google. Please use Google login.",
+        });
+      }
+      if (existing?.password) {
+        return res.status(429).json({
+          success: false,
+          message: "Too many wrong passwords. Please wait 15 minutes or reset your password.",
+        });
+      }
       return res
         .status(401)
         .json({ success: false, message: "Invalid email or password" });
@@ -119,6 +153,10 @@ router.post(
         .json({ success: false, message: "Invalid email or password" });
     }
 
+    await collections.users.updateOne(
+      { _id: user._id },
+      { $unset: { loginFails: "", lastLoginFail: "" } },
+    );
     const token = signToken(user);
 
     res.status(200).json({
@@ -249,7 +287,8 @@ router.post(
       { _id: user._id },
       {
         $set: { password: hashedPassword, updatedAt: new Date() },
-        $unset: { resetOtp: "", resetOtpExpiry: "", resetOtpAttempts: "" },
+        // A reset also lifts a wrong-password lock.
+        $unset: { resetOtp: "", resetOtpExpiry: "", resetOtpAttempts: "", loginFails: "", lastLoginFail: "" },
         $inc: { tokenVersion: 1 }, // ends every existing login
       },
     );

@@ -18,8 +18,11 @@ const signToken = (user) =>
   });
 
 // What the browser may see of a user: never the password hash or a pending
-// reset code (with the code, a stolen login could set a new password).
-const publicUser = ({ password, resetOtp, resetOtpExpiry, resetOtpAttempts, ...rest }) => rest;
+// reset code (with the code, a stolen login could set a new password), nor
+// the wrong-password counters.
+const publicUser = ({
+  password, resetOtp, resetOtpExpiry, resetOtpAttempts, loginFails, lastLoginFail, ...rest
+}) => rest;
 
 // Returns the user for a valid, current token, otherwise null.
 const userFromToken = async (token) => {
