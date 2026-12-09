@@ -26,6 +26,21 @@ const allowedDocumentUrl = (url) => {
   }
 };
 
+const DOC_FIELDS = [
+  "passportCopy", "cv", "sop", "englishProficiency",
+  "sscCertificate", "hscCertificate", "bachelorsCertificate", "mastersCertificate",
+  "sscTranscript", "hscTranscript", "bachelorsTranscript", "mastersTranscript",
+  "workExperience", "lors",
+];
+// A saved document must be one of our uploads, or "" to clear it. Otherwise a
+// student could hand the admin any link to click.
+const badDocumentLink = (body) =>
+  DOC_FIELDS.some((k) => body[k] !== undefined && body[k] !== "" && !allowedDocumentUrl(body[k]));
+const BAD_LINK = {
+  success: false,
+  message: "That file link is not one of our uploads. Please upload the file again.",
+};
+
 // GET /api/documents/proxy - Proxy Cloudinary PDFs (must be before /api/documents)
 router.get(
   "/proxy",
@@ -99,6 +114,7 @@ router.post(
       workExperience,
       lors,
     } = req.body;
+    if (badDocumentLink(req.body)) return res.status(400).json(BAD_LINK);
 
     const existing = await collections.documents.findOne({ userId });
     if (existing) {
@@ -161,6 +177,7 @@ router.put(
       workExperience,
       lors,
     } = req.body;
+    if (badDocumentLink(req.body)) return res.status(400).json(BAD_LINK);
 
     const updateFields = { updatedAt: new Date() };
     if (passportCopy !== undefined) updateFields.passportCopy = passportCopy;

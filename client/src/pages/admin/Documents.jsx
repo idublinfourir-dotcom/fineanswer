@@ -132,7 +132,8 @@ export default function AdminDocuments() {
       }
       setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
     } catch {
-      // Fallback: open Cloudinary URL directly
+      // Fallback: open Cloudinary URL directly (web links only, never javascript: or data:)
+      if (!url.startsWith("https://")) return;
       if (action === "download") {
         const a = document.createElement("a");
         a.href = url;

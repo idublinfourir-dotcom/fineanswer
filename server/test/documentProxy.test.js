@@ -1,5 +1,6 @@
-// The document proxy: login required, only our own Cloudinary account, no
-// redirects. Real server, throwaway mongod; Cloudinary itself is faked.
+// Documents: saved links and the proxy accept only our own Cloudinary uploads;
+// the proxy needs a login and follows no redirects. Real server, throwaway
+// mongod; Cloudinary itself is faked.
 const { test, before, after, beforeEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { startTestServer } = require("./testServer");
@@ -86,4 +87,31 @@ test("performance: 50 document reads take 1 DB call each, under 1s", async (t) =
   const ms = performance.now() - start;
   assert.equal(queries.n / runs, 1, `${queries.n / runs} DB calls per read`);
   assert.ok(ms < 1000, `took ${ms.toFixed(0)}ms`);
+});
+
+test("security: only our own uploads can be saved as document links", async () => {
+  const save = (method, body) => srv.call(method, "/api/documents", body, token);
+  for (const bad of [
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "https://evil.example/cv.pdf",
+    "http://res.cloudinary.com/test-cloud/raw/upload/v1/cv.pdf",
+    "https://res.cloudinary.com/other-account/raw/upload/v1/cv.pdf",
+    "https://res.cloudinary.com/test-cloud/image/fetch/https://evil.example/x",
+    5,
+    { href: OURS },
+  ]) {
+    for (const method of ["POST", "PUT"]) {
+      const res = await save(method, { cv: bad });
+      assert.equal(res.status, 400, `${method} ${JSON.stringify(bad)}`);
+    }
+  }
+  assert.equal(await srv.collections.documents.countDocuments(), 0, "nothing bad was stored");
+
+  // Normal use still works: first upload, a second file, then clearing one.
+  assert.equal((await save("POST", { cv: OURS })).status, 201);
+  assert.equal((await save("PUT", { sop: "https://res.cloudinary.com/test-cloud/raw/upload/v2/sop.pdf" })).status, 200);
+  const cleared = await save("PUT", { cv: "" });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.data.cv, "");
 });
