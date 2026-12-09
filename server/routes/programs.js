@@ -48,6 +48,10 @@ function intakeNeedles(raw) {
  */
 router.get("/search", async (req, res) => {
   const { level = "", country = "", category = "", intake = "" } = req.query;
+  // A repeated parameter (?level=a&level=b) arrives as a list.
+  if ([level, country, category, intake].some((v) => typeof v !== "string")) {
+    return res.status(400).json({ error: "Invalid search" });
+  }
 
   // Nothing to search
   if (!level.trim() && !country.trim() && !category.trim() && !intake.trim()) {

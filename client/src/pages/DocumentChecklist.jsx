@@ -73,7 +73,9 @@ export default function DocumentChecklist() {
     const proxyUrl = `${API_BASE_URL}/documents/proxy?url=${encodeURIComponent(url)}&download=${action === "download" ? "1" : "0"}`;
     setLoadingPdf(key);
     try {
-      const res = await fetch(proxyUrl);
+      const res = await fetch(proxyUrl, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
       if (!res.ok) throw new Error("Proxy failed");
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
@@ -87,7 +89,8 @@ export default function DocumentChecklist() {
       }
       setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
     } catch {
-      // Fallback: open Cloudinary URL directly
+      // Fallback: open Cloudinary URL directly (web links only, never javascript: or data:)
+      if (!url.startsWith("https://")) return;
       if (action === "download") {
         const a = document.createElement("a");
         a.href = url;

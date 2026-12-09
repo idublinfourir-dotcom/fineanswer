@@ -235,6 +235,9 @@ router.post(
     }
 
     const { documents, notes } = req.body;
+    if ([documents, notes].some((v) => v != null && typeof v !== "string")) {
+      return res.status(400).json({ success: false, message: "Documents and notes must be text." });
+    }
     const application = {
       jobId: job._id,
       userId: req.user._id,

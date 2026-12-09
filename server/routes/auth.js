@@ -7,17 +7,18 @@ const { collections } = require("../config/db");
 const {
   asyncHandler,
   authenticateToken,
-  JWT_SECRET,
+  publicUser,
+  signToken,
 } = require("../middleware/auth");
 
 const router = express.Router();
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@fineanswer.com";
-const isAdminUser = (email) =>
-  email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
-
-const generateToken = (userId) =>
-  jwt.sign({ userId }, JWT_SECRET, { expiresIn: "30d" });
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_MS = 60 * 1000;
+// Password guessing: 10 wrong tries in a row, each within 15 minutes of the
+// last, lock the account's password login until 15 minutes after the last one.
+const LOGIN_MAX_FAILS = 10;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
 
 // Firebase ID tokens are RS256 JWTs signed by Google with rotating public keys.
 // The project ID is public (it ships in the client bundle).
@@ -89,27 +90,57 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (!email || !password || typeof email !== "string" || typeof password !== "string") {
       return res
         .status(400)
         .json({ success: false, message: "Please provide email and password" });
     }
 
-    const user = await collections.users.findOne({ email });
+    // Count this try before checking the password, in one atomic step, so
+    // parallel guesses can't slip past the limit. A success clears the count.
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - LOGIN_LOCK_MS);
+    const user = await collections.users.findOneAndUpdate(
+      {
+        email,
+        authProvider: "email",
+        password: { $exists: true },
+        $or: [
+          { loginFails: { $not: { $gte: LOGIN_MAX_FAILS } } },
+          { lastLoginFail: { $lt: cutoff } },
+        ],
+      },
+      [
+        {
+          $set: {
+            // Start counting again when the last wrong try is old.
+            loginFails: {
+              $cond: [
+                { $lt: ["$lastLoginFail", cutoff] },
+                1,
+                { $add: [{ $ifNull: ["$loginFails", 0] }, 1] },
+              ],
+            },
+            lastLoginFail: now,
+          },
+        },
+      ],
+    );
+
     if (!user) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Invalid email or password" });
-    }
-
-    if (user.authProvider !== "email") {
-      return res.status(400).json({
-        success: false,
-        message: "This email is registered with Google. Please use Google login.",
-      });
-    }
-
-    if (!user.password) {
+      const existing = await collections.users.findOne({ email });
+      if (existing && existing.authProvider !== "email") {
+        return res.status(400).json({
+          success: false,
+          message: "This email is registered with Google. Please use Google login.",
+        });
+      }
+      if (existing?.password) {
+        return res.status(429).json({
+          success: false,
+          message: "Too many wrong passwords. Please wait 15 minutes or reset your password.",
+        });
+      }
       return res
         .status(401)
         .json({ success: false, message: "Invalid email or password" });
@@ -122,23 +153,17 @@ router.post(
         .json({ success: false, message: "Invalid email or password" });
     }
 
-    const adminStatus = isAdminUser(user.email);
-    if (user.isAdmin !== adminStatus) {
-      await collections.users.updateOne(
-        { _id: user._id },
-        { $set: { isAdmin: adminStatus, updatedAt: new Date() } },
-      );
-      user.isAdmin = adminStatus;
-    }
-
-    const token = generateToken(user._id.toString());
-    const { password: _, ...userWithoutPassword } = user;
+    await collections.users.updateOne(
+      { _id: user._id },
+      { $unset: { loginFails: "", lastLoginFail: "" } },
+    );
+    const token = signToken(user);
 
     res.status(200).json({
       success: true,
       message: "Login successful",
       token,
-      data: userWithoutPassword,
+      data: publicUser(user),
       isAdmin: user.isAdmin || false,
     });
   }),
@@ -176,16 +201,37 @@ router.post(
     }
 
     const otp = String(crypto.randomInt(100000, 1000000));
-    const resetOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
+    const now = Date.now();
 
-    await collections.users.updateOne(
-      { _id: user._id },
-      { $set: { resetOtp: otp, resetOtpExpiry, resetOtpAttempts: 0, updatedAt: new Date() } },
+    // One new code per minute at most: caps guessing (5 per code) and stops
+    // the endpoint being used to flood someone's inbox.
+    const issued = await collections.users.updateOne(
+      {
+        _id: user._id,
+        $or: [
+          { resetOtpExpiry: { $exists: false } },
+          { resetOtpExpiry: { $lte: new Date(now + OTP_TTL_MS - OTP_RESEND_MS) } },
+        ],
+      },
+      {
+        $set: {
+          resetOtp: otp,
+          resetOtpExpiry: new Date(now + OTP_TTL_MS),
+          resetOtpAttempts: 0,
+          updatedAt: new Date(),
+        },
+      },
     );
+    if (!issued.modifiedCount) return res.status(200).json(successResponse);
 
     try {
       await sendOTPemail(email, otp);
     } catch {
+      // Clear the unsent code so the user can ask again straight away.
+      await collections.users.updateOne(
+        { _id: user._id },
+        { $unset: { resetOtp: "", resetOtpExpiry: "", resetOtpAttempts: "" } },
+      );
       return res.status(500).json({
         success: false,
         message:
@@ -203,7 +249,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email, otp, newPassword } = req.body;
 
-    if (!email || !otp || !newPassword) {
+    if (
+      !email || !otp || !newPassword ||
+      typeof email !== "string" || typeof newPassword !== "string" ||
+      !["string", "number"].includes(typeof otp)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Email, OTP, and new password are required",
@@ -241,7 +291,9 @@ router.post(
       { _id: user._id },
       {
         $set: { password: hashedPassword, updatedAt: new Date() },
-        $unset: { resetOtp: "", resetOtpExpiry: "", resetOtpAttempts: "" },
+        // A reset also lifts a wrong-password lock.
+        $unset: { resetOtp: "", resetOtpExpiry: "", resetOtpAttempts: "", loginFails: "", lastLoginFail: "" },
+        $inc: { tokenVersion: 1 }, // ends every existing login
       },
     );
 
@@ -309,7 +361,8 @@ router.post(
       user = await collections.users.findOne({ email });
 
       if (user) {
-        const adminStatus = isAdminUser(email);
+        // Google has proved this person owns the email. Anyone who signed up
+        // with it earlier is logged out (tokenVersion), so a squatter keeps nothing.
         await collections.users.updateOne(
           { _id: user._id },
           {
@@ -317,21 +370,20 @@ router.post(
               googleId,
               authProvider: "google",
               picture: picture || user.picture,
-              isAdmin: adminStatus,
               updatedAt: new Date(),
             },
+            $inc: { tokenVersion: 1 },
           },
         );
         user = await collections.users.findOne({ _id: user._id });
       } else {
-        const adminStatus = isAdminUser(email);
         const newUser = {
           name: name || email.split("@")[0],
           email,
           googleId,
           authProvider: "google",
           picture: picture || null,
-          isAdmin: adminStatus,
+          isAdmin: false, // admin is granted per user via PUT /api/users/:id/role
           progressTracker: [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -341,23 +393,13 @@ router.post(
       }
     }
 
-    const adminStatus = isAdminUser(user.email);
-    if (user.isAdmin !== adminStatus) {
-      await collections.users.updateOne(
-        { _id: user._id },
-        { $set: { isAdmin: adminStatus, updatedAt: new Date() } },
-      );
-      user.isAdmin = adminStatus;
-    }
-
-    const token = generateToken(user._id.toString());
-    const { password: _, ...userWithoutPassword } = user;
+    const token = signToken(user);
 
     res.status(200).json({
       success: true,
       message: "Login successful",
       token,
-      data: userWithoutPassword,
+      data: publicUser(user),
       isAdmin: user.isAdmin || false,
     });
   }),
@@ -365,11 +407,10 @@ router.post(
 
 // GET /api/auth/me
 router.get("/me", authenticateToken, (req, res) => {
-  const { password, ...userWithoutPassword } = req.user;
   res.status(200).json({
     success: true,
-    data: userWithoutPassword,
-    isAdmin: userWithoutPassword.isAdmin || false,
+    data: publicUser(req.user),
+    isAdmin: req.user.isAdmin || false,
   });
 });
 

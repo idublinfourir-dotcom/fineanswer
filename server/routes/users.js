@@ -1,20 +1,16 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const { ObjectId } = require("mongodb");
 const { collections } = require("../config/db");
 const {
   asyncHandler,
   authenticateToken,
+  publicUser,
   requireAdmin,
-  JWT_SECRET,
+  signToken,
 } = require("../middleware/auth");
 
 const router = express.Router();
-
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@fineanswer.com";
-const isAdminUser = (email) =>
-  email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
 // POST /api/users - Register a new user
 router.post(
@@ -28,7 +24,7 @@ router.post(
       authProvider = "email",
     } = req.body;
 
-    if (!name || !email) {
+    if (!name || !email || typeof name !== "string" || typeof email !== "string") {
       return res.status(400).json({
         success: false,
         message: "Name and email are required fields",
@@ -43,7 +39,7 @@ router.post(
       });
     }
 
-    if (!password) {
+    if (!password || typeof password !== "string") {
       return res.status(400).json({
         success: false,
         message: "Password is required for email authentication",
@@ -64,12 +60,11 @@ router.post(
       });
     }
 
-    const adminStatus = isAdminUser(email);
     const newUser = {
       name,
       email,
       authProvider,
-      isAdmin: adminStatus,
+      isAdmin: false, // admin is granted per user via PUT /api/users/:id/role
       progressTracker: [],
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -81,18 +76,15 @@ router.post(
 
     const result = await collections.users.insertOne(newUser);
     const user = await collections.users.findOne({ _id: result.insertedId });
-    const { password: _, ...userWithoutPassword } = user;
 
-    const token = jwt.sign({ userId: user._id.toString() }, JWT_SECRET, {
-      expiresIn: "30d",
-    });
+    const token = signToken(user);
 
     res.status(201).json({
       success: true,
       message: "User created successfully",
       token,
       isAdmin: user.isAdmin || false,
-      data: userWithoutPassword,
+      data: publicUser(user),
     });
   }),
 );
@@ -104,10 +96,9 @@ router.get(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const users = await collections.users.find({}).toArray();
-    const usersWithoutPassword = users.map(({ password, ...rest }) => rest);
     res.status(200).json({
       success: true,
-      users: usersWithoutPassword,
+      users: users.map(publicUser),
     });
   }),
 );
@@ -173,6 +164,44 @@ router.put(
   }),
 );
 
+// PUT /api/users/:id/role - Make a user an admin or a student (ADMIN ONLY)
+// The only place isAdmin changes after an account is created.
+router.put(
+  "/:id/role",
+  authenticateToken,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { isAdmin } = req.body ?? {};
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid user ID format" });
+    }
+    if (typeof isAdmin !== "boolean") {
+      return res.status(400).json({ success: false, message: "isAdmin must be true or false" });
+    }
+    // Admins can't change their own role, so the last admin can't remove themselves.
+    // ponytail: two admins demoting each other at the same instant could still
+    // leave none; fix that one in the database if it ever happens.
+    if (req.user._id.equals(new ObjectId(id))) {
+      return res.status(400).json({ success: false, message: "You can't change your own role." });
+    }
+
+    const user = await collections.users.findOneAndUpdate(
+      { _id: new ObjectId(id) },
+      { $set: { isAdmin, updatedAt: new Date() } },
+      { returnDocument: "after" },
+    );
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+    res.status(200).json({
+      success: true,
+      message: isAdmin ? "User is now an admin" : "User is now a student",
+      data: publicUser(user),
+    });
+  }),
+);
+
 // PUT /api/users/me/profile - Update current user's profile
 router.put(
   "/me/profile",
@@ -229,11 +258,10 @@ router.put(
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    const { password: _, ...userWithoutPassword } = result;
     res.status(200).json({
       success: true,
       message: "Profile updated successfully",
-      data: userWithoutPassword,
+      data: publicUser(result),
     });
   }),
 );

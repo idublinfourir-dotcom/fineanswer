@@ -77,6 +77,8 @@ export default function Messages() {
         preferredCountry: form.preferredCountry || undefined,
         appointmentDate: form.appointmentDate || undefined,
         message: form.message.trim(),
+      }, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
       });
       if (res?.data?.success) {
         setSuccess(res.data.message || "Your message has been sent successfully.");

@@ -80,6 +80,10 @@ router.put(
         .json({ success: false, message: "Invalid user ID" });
     }
 
+    if (feedback != null && typeof feedback !== "string") {
+      return res.status(400).json({ success: false, message: "Feedback must be text" });
+    }
+
     const validStatuses = ["pending", "approved", "rejected"];
     if (!validStatuses.includes(status)) {
       return res.status(400).json({
