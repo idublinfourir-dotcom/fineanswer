@@ -34,7 +34,8 @@ const userFromToken = async (token) => {
   }
   if (typeof decoded.userId !== "string" || !ObjectId.isValid(decoded.userId)) return null;
   const user = await collections.users.findOne({ _id: new ObjectId(decoded.userId) });
-  return user && (decoded.v || 0) === (user.tokenVersion || 0) ? user : null;
+  // A disabled account has no working login, whatever token it holds.
+  return user && !user.disabled && (decoded.v || 0) === (user.tokenVersion || 0) ? user : null;
 };
 
 // Wraps async route handlers so rejected promises pass to Express error handler

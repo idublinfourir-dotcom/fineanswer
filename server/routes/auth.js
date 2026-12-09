@@ -19,6 +19,7 @@ const OTP_RESEND_MS = 60 * 1000;
 // last, lock the account's password login until 15 minutes after the last one.
 const LOGIN_MAX_FAILS = 10;
 const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const DISABLED_MESSAGE = "This account has been disabled. Please contact FineAnswer.";
 
 // Firebase ID tokens are RS256 JWTs signed by Google with rotating public keys.
 // The project ID is public (it ships in the client bundle).
@@ -105,6 +106,7 @@ router.post(
         email,
         authProvider: "email",
         password: { $exists: true },
+        disabled: { $ne: true },
         $or: [
           { loginFails: { $not: { $gte: LOGIN_MAX_FAILS } } },
           { lastLoginFail: { $lt: cutoff } },
@@ -129,6 +131,9 @@ router.post(
 
     if (!user) {
       const existing = await collections.users.findOne({ email });
+      if (existing?.disabled) {
+        return res.status(403).json({ success: false, message: DISABLED_MESSAGE });
+      }
       if (existing && existing.authProvider !== "email") {
         return res.status(400).json({
           success: false,
@@ -189,7 +194,7 @@ router.post(
     };
 
     const user = await collections.users.findOne({ email });
-    if (!user) return res.status(200).json(successResponse);
+    if (!user || user.disabled) return res.status(200).json(successResponse);
 
     if (user.authProvider !== "email" || !user.password) {
       return res.status(200).json({
@@ -277,7 +282,7 @@ router.post(
       { $inc: { resetOtpAttempts: 1 } },
     );
 
-    if (!user || user.resetOtp !== String(otp)) {
+    if (!user || user.disabled || user.resetOtp !== String(otp)) {
       return res.status(400).json({
         success: false,
         message: "Invalid or expired OTP. Please request a new one.",
@@ -348,6 +353,9 @@ router.post(
     const { email, sub: googleId } = claims;
 
     let user = await collections.users.findOne({ googleId });
+    if (user?.disabled) {
+      return res.status(403).json({ success: false, message: DISABLED_MESSAGE });
+    }
 
     if (user && picture) {
       await collections.users.updateOne(
@@ -359,6 +367,9 @@ router.post(
 
     if (!user) {
       user = await collections.users.findOne({ email });
+      if (user?.disabled) {
+        return res.status(403).json({ success: false, message: DISABLED_MESSAGE });
+      }
 
       if (user) {
         // Google has proved this person owns the email. Anyone who signed up

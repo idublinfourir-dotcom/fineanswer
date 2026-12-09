@@ -216,6 +216,50 @@ router.put(
   }),
 );
 
+// PUT /api/users/:id/status - Disable or enable an account (ADMIN ONLY)
+// A disabled account can't sign in in any way, and its existing logins stop
+// working on their next request.
+router.put(
+  "/:id/status",
+  authenticateToken,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { disabled } = req.body ?? {};
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid user ID format" });
+    }
+    if (typeof disabled !== "boolean") {
+      return res.status(400).json({ success: false, message: "disabled must be true or false" });
+    }
+    if (req.user._id.equals(new ObjectId(id))) {
+      return res.status(400).json({ success: false, message: "You can't disable your own account." });
+    }
+
+    const update = {
+      $set: { disabled, statusChangedBy: req.user._id, statusChangedAt: new Date(), updatedAt: new Date() },
+    };
+    // Disabling also ends every login, so enabling later doesn't revive old ones.
+    if (disabled) update.$inc = { tokenVersion: 1 };
+    const user = await collections.users.findOneAndUpdate(
+      { _id: new ObjectId(id), isOwner: { $ne: true } },
+      update,
+      { returnDocument: "after" },
+    );
+    if (!user) {
+      const owner = await collections.users.findOne({ _id: new ObjectId(id), isOwner: true });
+      return owner
+        ? res.status(403).json({ success: false, message: "The owner's account can't be disabled." })
+        : res.status(404).json({ success: false, message: "User not found" });
+    }
+    res.status(200).json({
+      success: true,
+      message: disabled ? "Account disabled" : "Account enabled",
+      data: publicUser(user),
+    });
+  }),
+);
+
 // PUT /api/users/me/profile - Update current user's profile
 router.put(
   "/me/profile",
