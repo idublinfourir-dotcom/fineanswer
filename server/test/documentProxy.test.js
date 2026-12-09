@@ -34,6 +34,7 @@ test("a signed-in user gets our own document as a PDF", async () => {
     assert.equal(c.arguments[0], OURS);
     assert.equal(c.arguments[1].maxRedirects, 0, "a redirect could lead anywhere");
   }
+  assert.equal((await proxy("https://res.cloudinary.com/test-cloud/image/upload/v1/docs/scan.pdf")).status, 200);
 });
 
 test("security: the proxy needs a valid login", async () => {
@@ -45,6 +46,10 @@ test("security: the proxy needs a valid login", async () => {
 test("security: anything but our own Cloudinary files is refused before any fetch", async () => {
   const hostile = [
     "https://res.cloudinary.com/demo/image/fetch/https://evil.com/x.pdf", // another account's fetch relay
+    "https://res.cloudinary.com/test-cloud/image/fetch/https://evil.com/x.pdf", // our own account's fetch relay
+    "https://res.cloudinary.com/test-cloud/raw/fetch/https://evil.com/x.pdf",
+    "https://res.cloudinary.com/test-cloud/image/upload/../fetch/https://evil.com/x",
+    "https://res.cloudinary.com/test-cloud/image/private/x.pdf",
     "https://res.cloudinary.com/test-cloud/../demo/image/fetch/https://evil.com/x",
     "https://res.cloudinary.com/test-cloud/%2e%2e/demo/raw/upload/x.pdf",
     "https://res.cloudinary.com/test-cloudy/raw/upload/x.pdf",

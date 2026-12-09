@@ -155,7 +155,7 @@ cd ../server && npm start
 | client   | `npm run build` | Production build      |
 | server   | `npm run dev`   | Start with nodemon    |
 | server   | `npm start`     | Start production      |
-| server   | `npm test`      | Auth security tests   |
+| server   | `npm test`      | Server tests; needs `mongod` installed (each suite starts a throwaway local database, never the one in `.env`) |
 
 ## License
 

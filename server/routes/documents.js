@@ -5,9 +5,9 @@ const { asyncHandler, authenticateToken } = require("../middleware/auth");
 
 const router = express.Router();
 
-// Only files in our own Cloudinary account (the name is public, it is in every
-// image URL). Any other account could relay a remote site through its "fetch"
-// feature, so the host alone is not enough.
+// Only files uploaded to our own Cloudinary account (the name is public, it is
+// in every image URL). Cloudinary "fetch" URLs, on any account, relay a remote
+// site, so the host or account alone is not enough.
 const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || "dib18vtw0";
 
 // Returns the normalised URL if the server may fetch it, otherwise null.
@@ -18,7 +18,8 @@ const allowedDocumentUrl = (url) => {
       u.protocol === "https:" &&
       !u.username && !u.password && !u.port &&
       u.hostname === "res.cloudinary.com" &&
-      u.pathname.startsWith(`/${CLOUDINARY_CLOUD_NAME}/`);
+      (u.pathname.startsWith(`/${CLOUDINARY_CLOUD_NAME}/raw/upload/`) ||
+        u.pathname.startsWith(`/${CLOUDINARY_CLOUD_NAME}/image/upload/`));
     return ours ? u.href : null;
   } catch {
     return null;
