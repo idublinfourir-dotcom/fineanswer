@@ -318,6 +318,8 @@ router.post(
       user = await collections.users.findOne({ email });
 
       if (user) {
+        // Google has proved this person owns the email. Anyone who signed up
+        // with it earlier is logged out (tokenVersion), so a squatter keeps nothing.
         await collections.users.updateOne(
           { _id: user._id },
           {
@@ -327,6 +329,7 @@ router.post(
               picture: picture || user.picture,
               updatedAt: new Date(),
             },
+            $inc: { tokenVersion: 1 },
           },
         );
         user = await collections.users.findOne({ _id: user._id });

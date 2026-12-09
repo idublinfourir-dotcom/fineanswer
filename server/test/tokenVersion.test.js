@@ -111,3 +111,16 @@ test("performance: checking a login is still 1 DB call, 50 checks under 1s", asy
   assert.equal(queries.n / runs, 1, `${queries.n / runs} DB calls per check`);
   assert.ok(ms < 1000, `took ${ms.toFixed(0)}ms`);
 });
+
+test("the owner's Google sign-in logs out whoever signed up with their email first", async () => {
+  const squatter = (await srv.call("POST", "/api/users", { name: "Sq", email: "owner@example.com", password: "squat123" })).body;
+  const google = await srv.call("POST", "/api/auth/google", { idToken: googleToken({ sub: "g-owner", email: "owner@example.com" }) });
+  assert.equal(google.status, 200);
+  assert.equal(google.body.data._id, squatter.data._id, "same account, now linked to Google");
+  assert.equal((await srv.call("GET", "/api/auth/me", undefined, squatter.token)).status, 401, "squatter is logged out");
+  assert.equal((await srv.call("GET", "/api/auth/me", undefined, google.body.token)).status, 200, "owner's new login works");
+  // A later Google sign-in (already linked) does not log the owner out again.
+  const again = await srv.call("POST", "/api/auth/google", { idToken: googleToken({ sub: "g-owner", email: "owner@example.com" }) });
+  assert.equal((await srv.call("GET", "/api/auth/me", undefined, google.body.token)).status, 200);
+  assert.equal((await srv.call("GET", "/api/auth/me", undefined, again.body.token)).status, 200);
+});
