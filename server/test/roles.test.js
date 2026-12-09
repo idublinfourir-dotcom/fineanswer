@@ -98,6 +98,20 @@ test("an admin promotes and demotes; it takes effect on the user's existing sess
   assert.equal(await canUseAdminRoute(student.token), 403);
 });
 
+test("every role change records who made it and when", async () => {
+  const admin = await makeAdmin("boss@example.com");
+  const student = await signUp("s@example.com");
+  const before = Date.now();
+  assert.equal((await setRole(student.id, true, admin.token)).status, 200);
+  const stored = await collections.users.findOne({ _id: new ObjectId(student.id) });
+  assert.equal(String(stored.roleChangedBy), admin.id);
+  assert.ok(stored.roleChangedAt.getTime() >= before - 1000 && stored.roleChangedAt.getTime() <= Date.now());
+  // A refused change records nothing.
+  const other = await signUp("t@example.com");
+  assert.equal((await setRole(other.id, true, student.token.replace(/.$/, "x"))).status, 401);
+  assert.equal((await collections.users.findOne({ _id: new ObjectId(other.id) })).roleChangedBy, undefined);
+});
+
 test("security: only admins can change roles", async () => {
   const student = await signUp("s@example.com");
   const other = await signUp("o@example.com");

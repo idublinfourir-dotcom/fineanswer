@@ -188,7 +188,8 @@ router.put(
 
     const user = await collections.users.findOneAndUpdate(
       { _id: new ObjectId(id) },
-      { $set: { isAdmin, updatedAt: new Date() } },
+      // Who changed the role and when, so an unexpected admin can be traced.
+      { $set: { isAdmin, roleChangedBy: req.user._id, roleChangedAt: new Date(), updatedAt: new Date() } },
       { returnDocument: "after" },
     );
     if (!user) {
